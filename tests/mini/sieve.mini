@@ -22,4 +22,4 @@ fn main(n) {
 #> 100 => 25
 #> 1000 => 168
 #> 10000 => 1229
-#> 10001 => exit 9: trap 1: index out of range at sieve.mini:11
+#> 10001 => exit 9: trap 1: index out of range at sieve.mini:11 in main

@@ -1103,6 +1103,22 @@ exact_mutant "aegraph: a result taken for what one of its exits gives" src/g_pas
 exact_mutant "aegraph: a result taken for a value made inside its region" src/g_pass_aegraph.c 'one < GIVEN_MANY && rgn_is_ancestor(x, en_at(x, one)->min_rgn, sk_id);' 'one < GIVEN_MANY;' test-core
 exact_mutant "aegraph: the step of a loop written before what still asks for the old value" src/g_pass_aegraph.c '(last == 1)) mark_slot_needs' '(last == 0)) mark_slot_needs' test-core
 exact_mutant "aegraph: a value written after what asks for it" src/g_pass_aegraph.c 'if (en_at(x, id)->first_slot != i) break;' 'if (en_at(x, id)->first_slot > i + 1) break;' test-core
+exact_mutant "a place written without the function it comes from" src/g_print.c 'if (!fn || (fn->len == p->fn->len &&' 'if (!fn || fn || (fn->len &&' test-core
+exact_mutant "skip: an answer given as 0 or -1 taken for 0 or 1" src/g_pass_skip.c 'if (q && q->op == G_ZEXT) {' 'if (q && (q->op == G_ZEXT || q->op == G_SEXT)) {' test-core-units
+exact_mutant "skip: the two answers of a comparison changed round" src/g_pass_skip.c 'av[res] = one->res[0];' 'av[res] = zero->res[0];' test-core-units
+exact_mutant "skip: both answers of a comparison given as 1" src/g_pass_skip.c 'c->args[res] = zero->res[0];' 'c->args[res] = one->res[0];' test-core-units
+exact_mutant "loads: known after a block though one way out does not know it" src/g_pass_mem.c 'if (!k) o->k[i].live = false;' 'if (!k) (void)0;' test-core-units
+exact_mutant "loads: the last way out taken for all" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!ld_before(x, k.val, o->start)) {' test-core-units
+exact_mutant "loads: a value made inside a block asked for after it" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!same) {' test-core-units
+exact_mutant "fill: up to and with the last" src/g_pass_fill.c 'if (p == G_ICMP_ULT || p == G_ICMP_NE)' 'if (p == G_ICMP_ULT || p == G_ICMP_ULE || p == G_ICMP_NE)' test-core-units
+exact_mutant "fill: from any number on" src/g_pass_fill.c '|| k != 0) return false;' ') return false;' test-core-units
+exact_mutant "fill: bytes that differ" src/g_pass_fill.c 'if ((k >> 8 * b & 0xFF) != x->byte) return false;' '(void)b;' test-core-units
+exact_mutant "fill: as many bytes as rounds" src/g_pass_fill.c '    if (x->shift) {' '    if (x->shift > 3) {' test-core-units
+exact_mutant "fill: a memset that calls itself" src/g_pass_fill.c 'g_mod_sym(m, own)->kind == G_SK_FUNC) return G_OK;' 'g_mod_sym(m, own)->kind == G_SK_FUNC) (void)0;' test-core-units
+exact_mutant "inline: a call whose function has its address taken held for the only one" src/g_pass_inline.c 'if (op == G_SYMADDR && x) x->fn[ni->aux].taken = true;' '' test-core-units
+exact_mutant "inline: slots brought into a recursion" src/g_pass_inline.c 'if (into->again && f->slots) return' 'if (false) return' test-core-units
+exact_mutant "late: a sum moved into a loop" src/g_pass_late.c 'if (up == G_NONE || node(m, up)->op == G_LOOP) return false;' 'if (up == G_NONE) return false;' test-core-units
+exact_mutant "late: a sum moved though it is asked for besides" src/g_pass_late.c 'else x.asked[s] = UINT8_MAX;' '' test-core-units
 exact_mutant "skip: numbers with a sign held as if without" src/g_pass_skip.c 'if (sign) k ^= half;' '(void)sign; if (false) k ^= half;' test-core
 exact_mutant "skip: the way of the other answer" src/g_pass_skip.c 'arm = w == YES ? 0 : 1;' 'arm = w == YES ? 1 : 0;' test-core
 exact_mutant "skip: a value the way did not compute" src/g_pass_skip.c 'if ((av[k] = way_value(x, x->late[k])) == G_NONE) return G_OK;' 'if ((av[k] = way_value(x, x->late[k])) == G_NONE) av[k] = of(x, x->late[k]);' test-core-units

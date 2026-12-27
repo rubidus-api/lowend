@@ -7,6 +7,6 @@ fn main(i) {
 
 #> 0 => 5
 #> 3 => 8
-#> -1 => exit 9: trap 1: index out of range at negindex.mini:4
-#> 4 => exit 9: trap 1: index out of range at negindex.mini:4
-#> -9223372036854775808 => exit 9: trap 1: index out of range at negindex.mini:4
+#> -1 => exit 9: trap 1: index out of range at negindex.mini:4 in main
+#> 4 => exit 9: trap 1: index out of range at negindex.mini:4 in main
+#> -9223372036854775808 => exit 9: trap 1: index out of range at negindex.mini:4 in main

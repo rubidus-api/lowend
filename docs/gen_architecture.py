@@ -1373,6 +1373,8 @@ def render_html(d: dict) -> str:
         ("상수로 나누기(divc)", "g_pass_div" in read_text(ROOT / "src/g_pass.c"), "나누는 수가 상수(0과 `-1` 제외)인 `div`·`rem`을 곱셈의 윗자리와 밀기로. `i128`은 2의 거듭제곱만. 멈출 수 없으므로 두 검사도 함께 사라짐"),
         ("답을 아는 물음 건너뛰기(skip)", "g_pass_skip" in read_text(ROOT / "src/g_pass.c"), "영역을 나가는 길마다 지나온 `if`의 답과 내주는 상수를 모아, 다음 `if`의 답이 정해지면 그 뒤로 바로 감. 부호 있는 견줌과 없는 견줌을 구간으로 함께 셈. 트랩·읽기·쓰기·부름은 건너뛰지 않음"),
         ("정해진 갈래 잇기(short)", "g_pass_short" in read_text(ROOT / "src/g_pass.c"), "`a || b`, `a && b`: 앞 `if`의 한 팔이 상수를 주어 뒤 `if`가 정해지면 참거짓을 만들지 않고 그 자리로 바로 감. 코드를 베끼지 않음. 다른 패스가 멈춘 뒤에만 실행"),
+        ("채우는 되풀이를 memset 으로(fill)", "g_pass_fill" in read_text(ROOT / "src/g_pass.c"), "0부터 `n`까지 한 바이트로 된 상수만 쓰는 되풀이를 `memset` 하나로. 도는 길과 나가는 길을 따로 걸어 그 밖의 일이 없음을 봄. `memset`을 스스로 만드는 모듈은 그대로 둠"),
+        ("나가는 길에서 셈하기(late)", "g_pass_late" in read_text(ROOT / "src/g_pass.c"), "`exit`와 `next`만 쓰는 `i + 1` 같은 셈을 그 자리로 옮김. 되풀이 안으로는 옮기지 않음. 맨 끝에 한 번"),
         ("작은 함수 펼치기(inline)", any("inline" in n for n in d["pass_files"]), "다른 패스가 멈춘 뒤에만 실행 — 크기 판단이 패스 순서와 무관, 되부름 고리마다 하나는 남김, `return`은 `block`의 `exit`로"),
         ("명령 고르기 · 블록 배치 · 안 쓰는 함수 빼기", "L_F_UNUSED" in read_text(ROOT / "src/l_common.h"), "`-O1`의 뒤끝 최적화: `--no-pass isel`/`layout`/`unused`로 끔"),
         ("선형 스캔 배정기 품질 개선", (ROOT / "src/m_scan.c").exists() and "policy_spill_weight" in read_text(ROOT / "src/m_scan.c"), "루프 가중치·코얼레싱 힌트·상수 재계산·온디맨드 스크래치·정책 함수 분리 및 `m_check` 다중 위치 추적"),

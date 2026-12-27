@@ -16,4 +16,4 @@ fn main(lo, hi) {
 #> 10 20 => 60
 #> 99 100 => 9
 #> 50 3 => -402
-#> 0 101 => exit 9: trap 1: index out of range at prefix.mini:11
+#> 0 101 => exit 9: trap 1: index out of range at prefix.mini:11 in main

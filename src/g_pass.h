@@ -91,6 +91,8 @@ void g_pass_put_drops(const g_mod *m, g_sink *s);
 [[nodiscard]] g_err g_pass_short(g_mod *m, bool *changed); /* an if on what the if before it decided */
 [[nodiscard]] g_err g_pass_checks(g_mod *m, bool *changed);
 [[nodiscard]] g_err g_pass_div(g_mod *m, bool *changed); /* division by a constant */
+[[nodiscard]] g_err g_pass_fill(g_mod *m, bool *changed); /* a loop that writes one byte over and over: memset */
+[[nodiscard]] g_err g_pass_late(g_mod *m, bool *changed); /* a sum only the ways out ask for: made there */
 [[nodiscard]] g_err g_pass_facts(g_mod *m, bool *changed); /* takes the facts out; run it last */
 [[nodiscard]] g_err g_pass_inline(g_mod *m, bool *changed);
 

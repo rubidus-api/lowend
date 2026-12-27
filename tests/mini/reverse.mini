@@ -33,4 +33,4 @@ fn main(n) {
 #> 2 => 1
 #> 7 => 56
 #> 50 => 20825
-#> 51 => exit 9: trap 1: index out of range at reverse.mini:18
+#> 51 => exit 9: trap 1: index out of range at reverse.mini:18 in main

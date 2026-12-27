@@ -31,7 +31,7 @@ cc main.c add.s -o main        # main.c declares: int64_t add(int64_t, int64_t);
   `export` function reaches is left out. A module that marks nothing keeps everything.
 - **Traps.** Code that can trap calls `void __lw_trap(const void *record)`, which your runtime defines (`lowend build` brings
   one) and which must not return. The record holds three 32-bit little-endian numbers, the trap's code (`0xffffffff` for a division
-  or conversion, which have none), its exit status and the length of its message, and then the message. Code
+  or conversion, which have none), its exit status and the length of its message, and then the message, which ends in ` at FILE:LINE in FUNCTION` when the operation has a place. Code
   that cannot trap needs nothing.
 - **Options.** Set `size` to `sizeof(lowend_options)` and `level` to 0 or 1; the other members may be zero.
   `target` is `"x86-64"` (also when `NULL`, on every host) `"aarch64"` or `"x86-64-windows"`. The

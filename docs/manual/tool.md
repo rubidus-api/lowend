@@ -48,12 +48,14 @@ written. Both levels give the same answers and the same traps.
 | `merge` | leaving out loop parameters and results that are always one value, or that nothing asks for |
 | `aegraph` | simplifying and sharing values without effects |
 | `mem` | turning stack slots into values, and removing needless copies and stores |
-| `loads` | reusing a value that memory is known to hold |
+| `loads` | reusing a value that memory is known to hold, also when each way out of a block has read or written it |
 | `checks` | leaving out checks that cannot fire |
 | `divc` | dividing by a constant without a division |
 | `skip` | going past an `if` whose answer is known on the way there, as in a chain of `==` or a constant asked about at once |
 | `short` | going straight on when one `if` has already decided the next, as in `a || b` |
-| `inline` | copying small functions into their callers |
+| `inline` | copying functions into their callers: small ones, and larger ones called from one place |
+| `fill` | writing one byte over and over with `memset` instead of a loop; a module that defines `memset` itself keeps its loops |
+| `late` | making a sum only where a way out asks for it |
 | `facts` | dropping the facts once they have been used |
 | `isel` | choosing instructions that do several things at once (`asm`, `build`) |
 | `layout` | ordering blocks so that the common way falls through (`asm`, `build`) |

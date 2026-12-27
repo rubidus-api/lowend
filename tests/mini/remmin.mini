@@ -5,5 +5,5 @@ fn main(a, b) {
 }
 
 #> -9223372036854775808 3 => -2
-#> -9223372036854775808 -1 => exit 3: 'rem.s' trapped (no trap code) at remmin.mini:3
-#> 9 0 => exit 3: 'rem.s' trapped (no trap code) at remmin.mini:3
+#> -9223372036854775808 -1 => exit 3: 'rem.s' trapped (no trap code) at remmin.mini:3 in main
+#> 9 0 => exit 3: 'rem.s' trapped (no trap code) at remmin.mini:3 in main

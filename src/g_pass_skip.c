@@ -471,6 +471,85 @@ static nd *first_if(const sk *x, nd *n) {
     return n;
 }
 
+static uint32_t uses_of(const sk *x, const nd *first, uint32_t v) {
+    uint32_t n = 0;
+    for (const nd *c = first; c; c = c->next) {
+        for (uint32_t k = 0; k < c->nargs; k++) n += of(x, c->args[k]) == v;
+        for (uint32_t k = 0; k < c->nkids; k++) n += uses_of(x, c->kids[k].first, v);
+    }
+    return n;
+}
+
+/* The result of x->n that x->ask is about and nobody else asks for: itself, or held against a constant. */
+static bool asked_of(const sk *x, uint32_t *res) {
+    uint32_t c = of(x, x->ask->args[0]);
+    uint64_t k;
+    if (uses_of(x, x->n->next, c) != 1) return false;
+    const nd *q = at(x, c)->def;
+    if (q && q != x->n) {
+        if (q->op != G_ICMP || !const_of(x, of(x, q->args[1]), &k)) return false;
+        c = of(x, q->args[0]);
+        if (uses_of(x, x->n->next, c) != 1) return false;
+    }
+    for (*res = 0; *res < x->n->nres; ++*res)
+        if (x->n->res[*res] == c) return true;
+    return false;
+}
+
+static g_err constant(sk *x, uint8_t ty, uint64_t k, uint32_t loc, nd **out) {
+    void *p;
+    g_err e = alloc(x, 1, sizeof(nd), &p);
+    if (e != G_OK) return e;
+    nd *c = p;
+    if ((e = alloc(x, 1, sizeof(uint32_t), &p)) != G_OK) return e;
+    *c = (nd){.op = G_CONST, .loc = loc, .res = p, .nres = 1, .k = {.lo = k}};
+    *out = c;
+    return fresh(x, ty, c, &c->res[0]);
+}
+
+/* An exit of x->n in region r that gives the answer of a comparison as a number, asks the comparison
+ * and gives 1 or 0. */
+static g_err split(sk *x, rg *r, uint32_t res, uint32_t depth, bool *did) {
+    g_err e = G_OK;
+    for (nd *c = r->first; c && e == G_OK; c = c->next) {
+        for (uint32_t k = 0; k < c->nkids && e == G_OK; k++) e = split(x, &c->kids[k], res, depth + 1, did);
+        if (e != G_OK || !is_exit(c) || c->target != x->n || depth >= G_MAX_DEPTH) continue;
+        uint32_t v = of(x, c->args[res]);
+        const uint8_t ty = at(x, v)->ty;
+        const nd *q = at(x, v)->def;
+        if (q && q->op == G_ZEXT) {
+            v = of(x, q->args[0]);
+            q = at(x, v)->def;
+        }
+        if (at(x, v)->ty != G_TY_I1 || ty == G_TY_I128 || !q || (q->op != G_ICMP && q->op != G_FCMP)) continue;
+        void *p;
+        nd *one, *zero;
+        if ((e = constant(x, ty, 1, c->loc, &one)) != G_OK || (e = constant(x, ty, 0, c->loc, &zero)) != G_OK) return e;
+        if ((e = alloc(x, 3, sizeof(nd), &p)) != G_OK) return e;
+        nd *yes = p, *stay = yes + 1, *no = yes + 2;
+        if ((e = alloc(x, 2, sizeof(rg), &p)) != G_OK) return e;
+        rg *arms = p;
+        if ((e = alloc(x, (size_t)c->nargs + 1, sizeof(uint32_t), &p)) != G_OK) return e;
+        uint32_t *av = p, *cond = av + c->nargs;
+        memcpy(av, c->args, c->nargs * sizeof *av);
+        av[res] = one->res[0];
+        *cond = v;
+        *yes = *no = *c;
+        yes->args = av;
+        c->args[res] = zero->res[0];
+        *stay = (nd){.op = G_EXIT, .loc = G_NONE, .target = c};
+        one->next = yes;
+        arms[0] = (rg){.first = one, .last = yes};
+        arms[1] = (rg){.first = stay, .last = stay};
+        *c = (nd){.op = G_IF, .loc = no->loc, .args = cond, .nargs = 1, .kids = arms, .nkids = 2, .next = zero};
+        zero->next = no;
+        r->last = no;
+        x->hit = *did = true;
+        return G_OK;
+    }
+    return e;
+}
+
 /* Puts the checks from first on, which nobody reaches for what is decided at by, on record. */
 static g_err unreached(sk *x, const nd *first, const nd *by) {
     g_err e = G_OK;
@@ -506,8 +585,17 @@ static g_err pair(sk *x, rg *r, nd **link, uint32_t depth, bool *did) {
     x->ask = first_if(x, x->m);
     x->left = x->yes = x->no = x->unsure = 0;
     bool any = false;
-    g_err e = ways(x, n);
-    if (e != G_OK) return e;
+    g_err e = G_OK;
+    uint32_t res;
+    if (x->ask && asked_of(x, &res)) {
+        for (uint32_t k = 0; k < n->nkids && e == G_OK; k++) e = split(x, &n->kids[k], res, depth + 1, &any);
+        if (e != G_OK) return e;
+        if (any) {
+            *did = true;
+            return G_OK;
+        }
+    }
+    if ((e = ways(x, n)) != G_OK) return e;
     if (x->left) {
         *did = x->hit = true;
         return G_OK;

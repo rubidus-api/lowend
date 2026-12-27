@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/). Before 1.0.0, a new minor version may change the C API and the text form.
 
+## [Unreleased]
+
+### Added
+- A trap says the function as well: `trap 1: integer overflow at main.src:42 in f`. In `.gir`, `!0:42 @g` gives a line
+  that comes from another function than the one it stands in; `lowend opt` writes it for what it copied out of `@g`.
+- Two optimisations: a loop that writes one byte over and over becomes `memset` (`fill`), and a sum that only the ways out
+  of a region ask for is made on those ways (`late`).
+
+### Changed
+- `loads` reuses a value that every way out of a block or a loop has read or written; `skip` follows the answer of a
+  comparison that is given as 0 or 1 and asked about at once; `inline` copies a function called from one place up to 150
+  operations, and treats the body of a recursive function as a loop.
+
 ## [0.1.0] - 2026-12-27
 
 The first public version.

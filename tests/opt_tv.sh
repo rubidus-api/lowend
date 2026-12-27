@@ -65,6 +65,101 @@ func @sum(%p: ptr, %n: i64, %k: i64, $s) -> (i64, i64, st) {
 }
 EOF
 
+# the answer of a comparison given out as a number and asked about after
+verify_case skip <<'EOF'
+gir 1 ptrbits=64
+func @f(%p: ptr, %a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %m: i64, $1 = block {
+    %c: i1 = icmp.ult %a, %b
+    if %c {
+      %x: i8, $2 = load %p, $s align=1
+      %w: i64 = zext %x
+      %d: i1 = icmp.eq %w, %a
+      %e: i64 = zext %d
+      exit 1, %e, $2
+    } else {
+      yield
+    }
+    yield %z, $s
+  }
+  %r: i64, $r = block {
+    %k: i1 = icmp.ne %m, %z
+    if %k {
+      $3 = store %p, %b, $1 align=1
+      exit 1, %o, $3
+    } else {
+      yield
+    }
+    yield %a, $1
+  }
+  return %r, $r
+}
+EOF
+
+# what each way out of a block knows of a place is not read again: once read, once written
+verify_case loads <<'EOF'
+gir 1 ptrbits=64
+func @f(%p: ptr, %q: ptr, %a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %m: i64, $1 = block {
+    %n: i64, $5 = block {
+      %c: i1 = icmp.ult %a, %b
+      if %c {
+        %x: i64, $2 = load %p, $s align=1
+        %d: i1 = icmp.eq %x, %a
+        if %d {
+          exit 3, %b, $2
+        } else {
+          yield
+        }
+        $6 = store %q, %b, $2 align=1
+        $7 = store %p, %z, $6 align=1
+        exit 1, %x, $7
+      } else {
+        yield
+      }
+      %y: i64, $3 = load %p, $s align=1
+      yield %y, $3
+    }
+    %g: i64 = add %n, %a
+    yield %g, $5
+  }
+  %u: i64, $4 = load %p, $1 align=1
+  %r: i64 = sub %u, %m
+  return %r, $4
+}
+EOF
+
+# a loop that writes one byte over and over
+verify_case fill <<'EOF'
+gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  %v: i64 = const -1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    $g = block {
+      %c: i1 = icmp.ult %i, %n
+      if %c {
+        %d: i64 = shl %i, %three
+        %q: ptr = ptradd %p, %d
+        $m = store %q, %v, $l align=8
+        exit 1, $m
+      } else {
+        yield
+      }
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %one
+    next %j, $g
+  }
+  return %r, $e
+}
+EOF
+
 # a chain of questions about one number, and a constant given and at once asked about
 verify_case skip <<'EOF'
 gir 1 ptrbits=64

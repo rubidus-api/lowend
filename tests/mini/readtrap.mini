@@ -13,4 +13,4 @@ fn main(i) {
 #> 0 => 40
 #> 1 => 40
 #> 2 => 40
-#> 3 => exit 9: trap 1: index out of range at readtrap.mini:3
+#> 3 => exit 9: trap 1: index out of range at readtrap.mini:3 in get

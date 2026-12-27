@@ -63,13 +63,7 @@ void g_trap_text(const g_mod *m, uint32_t trap, uint32_t node, g_sink *s) {
         g_put(s, "' trapped (no trap code)");
     }
     if (!has_node) return;
-    uint32_t loc = g_mod_node(m, (g_node){node})->loc;
-    if (loc == G_NONE || loc >= m->locs.len) return;
-    const g_locinfo *li = g_vec_at(&m->locs, loc);
-    g_put(s, " at ");
-    g_put(s, li->file < m->files.len ? *(const char *const *)g_vec_at(&m->files, li->file) : "?");
-    g_put(s, ":");
-    g_put_u64(s, li->line);
+    g_put_loc(m, g_mod_node(m, (g_node){node})->loc, s);
 }
 
 typedef struct {

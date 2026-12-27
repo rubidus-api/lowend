@@ -78,7 +78,7 @@ typedef struct {
 /* The text of a trap, the one source of it for `lowend run` (after "lowend: ") and for the
  * records compiled code hands the trap routine: "trap <code>: <message>" for trap (a g_trap),
  * or, for G_NONE (div, rem and fcvt), "'<op>' trapped (no trap code)" with the op of node;
- * then " at <file>:<line>" when node has a place. */
+ * then " at <file>:<line> in <function>" when node has a place (g_put_loc). */
 void g_trap_text(const g_mod *m, uint32_t trap, uint32_t node, g_sink *s);
 
 /* The exit value of a trap without a code, in `lowend run` and in compiled code alike. */

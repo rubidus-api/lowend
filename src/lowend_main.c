@@ -266,17 +266,10 @@ static void print_result(g_word w, g_ty t, unsigned ptr_bits) {
     printf("\n");
 }
 
-/* " at FILE:LINE" for node n when it has a location, else nothing, into s. */
+/* Where node n comes from, when it has a location, else nothing, into s. */
 static void where(const g_mod *m, uint32_t n, g_sink *s) {
     if (n == G_NONE || n >= m->nodes.len) return;
-    uint32_t loc = g_mod_node(m, (g_node){n})->loc;
-    if (loc == G_NONE || loc >= m->locs.len) return;
-    const g_locinfo *li = g_vec_at(&m->locs, loc);
-    const char *file = li->file < m->files.len ? *(const char *const *)g_vec_at(&m->files, li->file) : "?";
-    g_put(s, " at ");
-    g_put(s, file);
-    g_put(s, ":");
-    g_put_u64(s, li->line);
+    g_put_loc(m, g_mod_node(m, (g_node){n})->loc, s);
 }
 
 static int cmd_run(int argc, char **argv) {

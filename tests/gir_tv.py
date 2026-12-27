@@ -135,7 +135,7 @@ TOK_RE = re.compile(
     | (?P<SYM>@[A-Za-z0-9_.$]+|@"(?:\\.|[^"\\])*")
     | (?P<VAL>%[A-Za-z0-9_.$]+)
     | (?P<ST>\$[A-Za-z0-9_.$]+)
-    | (?P<LOC>![0-9]+:[0-9]+)
+    | (?P<LOC>![0-9]+:[0-9]+(?:[ ]@(?:"[^"]*"|[^\s"]+))?)
     | (?P<ARROW>->)
     | (?P<PUNCT>[(){},:=])
     | (?P<NUM>-?0x[0-9a-fA-F_]+(?:\.[0-9a-fA-F]+)?(?:p[+-]?[0-9]+)?|-?[0-9]+|-(?:inf|nan)\b)
@@ -637,6 +637,153 @@ def one_value(fn: Func) -> int:
 
     rename(fn.body)
     return len(is_)
+
+
+def fills(fn: Func, ptr_bits: int, timeout_ms: int) -> int:
+    """Puts memset in the place of each loop shown to be one. How many there were.
+
+    The body is run once, with a counter i of any value; what it does then is a set of ways, each with what has to
+    hold for it. Shown by the solver, for some n and p made before the loop: from i <= n it goes round exactly when
+    i < n; then i becomes i + 1 and it has written the bytes p + i * size up to p + (i + 1) * size, all with one
+    value; else it leaves the loop with nothing written. By induction, i rounds have written the first i * size
+    bytes from p on, and the loop ends at i = n. Taken as given: n * size bytes fit the address space, for the loop
+    writes them all."""
+    kinds: dict[str, str] = {v: t for v, t, _ in fn.params}
+    known: dict[str, object] = {}
+    is_: dict[str, str] = {}
+    found = 0
+
+    def collect(nodes: list[Node]) -> None:
+        for nd in nodes:
+            for r in nd.results:
+                kinds[r.name] = r.ty
+            if nd.op == "const" and kinds[nd.results[0].name] in TY_INT_BITS:
+                known[nd.results[0].name] = bv_val(parse_int_lit(nd.args[0]), ty_bits(nd.results[0].ty, ptr_bits))
+            for arm in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)):
+                collect(arm)
+
+    def show(claim) -> bool:
+        s = z3.Solver()
+        s.set("timeout", timeout_ms)
+        s.add(z3.Not(claim))
+        return s.check() == z3.unsat
+
+    class Other(Exception):
+        """Not a loop of this kind."""
+
+    def ways(nodes: list[Node], env: dict, when, wrote: tuple, outer: int):
+        """(what holds, what was written, regions left or -1 for next, values given) for each way through nodes."""
+        for k, nd in enumerate(nodes):
+            op, _, sub = nd.op.partition(".")
+            if op in ("exit", "next"):
+                yield when, wrote, -1 if op == "next" else nd.exit_k, [env.get(a) for a in nd.args if not a.startswith("$")]
+                return
+            if op in ("if", "block"):
+                arms = [(when, nd.body)]
+                if op == "if":
+                    c = env[nd.args[0]] == 1
+                    arms = [(z3.And(when, c), nd.body), (z3.And(when, z3.Not(c)), nd.else_body)]
+                names = [r.name for r in nd.results if r.ty != "st"]
+                for cond, arm in arms:
+                    for w, wr, out, vals in ways(arm, dict(env), cond, wrote, outer + 1):
+                        if out == 0:
+                            yield from ways(nodes[k + 1 :], env | dict(zip(names, vals)), w, wr, outer)
+                        else:
+                            yield w, wr, out if out < 0 else out - 1, vals
+                return
+            if op == "store" and "volatile" not in nd.flags:
+                wrote = (*wrote, (env[nd.args[0]], env[nd.args[1]]))
+            elif op in ("add", "mul", "shl", "ptradd", "icmp", "zext") and not nd.flags:
+                a = [env[v] for v in nd.args if not v.startswith("$")]
+                w = ty_bits(nd.results[0].ty, ptr_bits)
+                env[nd.results[0].name] = {
+                    "add": lambda: a[0] + a[1], "ptradd": lambda: a[0] + a[1], "mul": lambda: a[0] * a[1],
+                    "shl": lambda: a[0] << a[1], "zext": lambda: z3.ZeroExt(w - a[0].size(), a[0]),
+                    "icmp": lambda: z3.If(eval_icmp(sub, a[0], a[1]), bv_val(1, 1), bv_val(0, 1)),
+                }[op]()
+            elif op not in ("const", "fact"):
+                raise Other
+        raise Other
+
+    def one(nd: Node, seen: set[str]) -> list[Node]:
+        vals = [p for p in nd.params if p[1] != "st"]
+        if len(vals) != 1 or len(nd.params) != 2 or vals[0][1] not in TY_INT_BITS or ty_bits(vals[0][1], ptr_bits) != ptr_bits:
+            raise Other
+        i = z3.BitVec("i", ptr_bits)
+        env = {v: known.get(v, z3.BitVec(f"v{v}", ty_bits(t, ptr_bits))) for v, t in kinds.items() if t in TY_INT_BITS or t == "ptr"}
+        env = {v: x for v, x in env.items() if v in seen or v in known} | {vals[0][0]: i}
+        try:
+            got = list(ways(nd.body, env, z3.BoolVal(True), (), 0))
+        except (KeyError, AttributeError, TypeError):  # a value of another kind
+            raise Other from None
+        if not show(env[vals[0][2]] == 0) or any(out > 0 for _, _, out, _ in got):
+            raise Other
+        text = "".join(map(repr, [nd, *nd.body]))
+        near = [v for v in sorted(seen) if v in env and f"'{v}'" in text]
+        for n in (v for v in near if kinds[v] == vals[0][1]):
+            can = [g for g in got if not show(z3.Not(z3.And(g[0], z3.ULE(i, env[n]))))]  # the others are never taken
+            round_, leave = [g for g in can if g[2] < 0], [g for g in can if g[2] == 0]
+            if len(round_) != 1 or len(round_[0][1]) != 1 or any(g[1] for g in leave):
+                continue
+            when, ((at, v),), _, (nxt,) = round_[0]
+            size = v.size() // 8
+            byte = z3.simplify(z3.Extract(7, 0, v))
+            if v.size() % 8 or not z3.is_bv_value(byte) or not show(v == z3.Concat(*[byte] * size) if size > 1 else v == byte):
+                continue
+            start = z3.simplify(z3.substitute(at, (i, bv_val(0, ptr_bits))))
+            if not show(z3.Implies(z3.ULE(i, env[n]), when == z3.ULT(i, env[n]))):
+                continue
+            for p in (v for v in near if kinds[v] == "ptr" and show(env[v] == start)):
+                if not show(z3.Implies(z3.And(when, z3.ULE(i, env[n])), z3.And(nxt == i + 1, at == start + i * size))):
+                    continue
+                for r, vs in zip([r.name for r in nd.results if r.ty != "st"], zip(*(g[3] for g in leave))):
+                    for o in [n, *near]:
+                        if all(x is not None and x.size() == env[o].size() for x in vs) and all(
+                                show(z3.Implies(z3.And(g[0], i == env[n]), x == env[o])) for g, x in zip(leave, vs)):
+                            is_[r] = o
+                            break
+                    else:
+                        raise Other
+                st = [q for q in nd.params if q[1] == "st"][0][2]
+                k, ty = found, vals[0][1]
+                return parse_gir(f"""gir 1 ptrbits={ptr_bits}
+func @f({p}: ptr, {n}: {ty}, {st}) -> (st) {{
+  %fill_size{k}: {ty} = const {size}
+  %fill_bytes{k}: {ty} = mul {n}, %fill_size{k}
+  %fill_byte{k}: i8 = const {byte.as_long()}
+  {[r.name for r in nd.results if r.ty == "st"][0]} = memset {p}, %fill_byte{k}, %fill_bytes{k}, {st}
+}}""").funcs["@f"].body
+        raise Other
+
+    def walk(nodes: list[Node], seen: set[str]) -> None:
+        nonlocal found
+        at = 0
+        while at < len(nodes):
+            nd = nodes[at]
+            if nd.op == "loop":
+                try:
+                    nodes[at : at + 1] = one(nd, seen)
+                    found += 1
+                    continue
+                except Other:
+                    pass
+            for arm in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)):
+                walk(arm, seen | {p for p, _, _ in nd.params})
+            seen = seen | {r.name for r in nd.results}
+            at += 1
+
+    def rename(nodes: list[Node]) -> None:
+        for nd in nodes:
+            nd.args = [is_.get(v, v) for v in nd.args]
+            nd.sym = is_.get(nd.sym, nd.sym)
+            nd.params = [(p, t, is_.get(v, v)) for p, t, v in nd.params]
+            for arm in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)):
+                rename(arm)
+
+    collect(fn.body)
+    walk(fn.body, {v for v, _, _ in fn.params})
+    rename(fn.body)
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -2229,6 +2376,10 @@ def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeou
     first, unless `bare`."""
     for fn in [] if bare else [*b_mod.funcs.values(), *a_mod.funcs.values()]:
         one_value(fn)
+    if sum(count_ops_in_nodes(f.body, "loop") for f in b_mod.funcs.values()) > sum(count_ops_in_nodes(f.body, "loop") for f in a_mod.funcs.values()):
+        for mod in (b_mod, a_mod):
+            for fn in mod.funcs.values():
+                fills(fn, mod.ptr_bits, timeout_ms)
     targets = [func_filter] if func_filter else sorted(b_mod.funcs.keys())
     if any(fn not in b_mod.funcs for fn in targets):
         return False, f"no function {func_filter} in BEFORE"
@@ -2540,6 +2691,41 @@ func @f(%n: i64, %a: i64, %b: i64) -> (i64) {
     next %i2, %acc2
   }
   return %r
+}""",
+        ),
+        (
+            "fill_loop",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  %v: i64 = const -1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    $g = block {
+      %c: i1 = icmp.ult %i, %n
+      if %c {
+        %d: i64 = shl %i, %three
+        %q: ptr = ptradd %p, %d
+        $m = store %q, %v, $l align=8
+        exit 1, $m
+      } else {
+        yield
+      }
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %one
+    next %j, $g
+  }
+  return %r, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %three: i64 = const 3
+  %b: i8 = const 255
+  %k: i64 = shl %n, %three
+  $e = memset %p, %b, %k, $s
+  return %n, $e
 }""",
         ),
         (
@@ -2952,6 +3138,181 @@ func @f(%n: i64, %a: i64, %b: i64, $s) -> (i64, st) {
     next %i2, %acc2, $sl
   }
   return %r, $sr
+}""",
+        ),
+        (
+            "bad_fill_length",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  %v: i64 = const -1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    $g = block {
+      %c: i1 = icmp.ult %i, %n
+      if %c {
+        %d: i64 = shl %i, %three
+        %q: ptr = ptradd %p, %d
+        $m = store %q, %v, $l align=8
+        exit 1, $m
+      } else {
+        yield
+      }
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %one
+    next %j, $g
+  }
+  return %r, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %three: i64 = const 2
+  %b: i8 = const 255
+  %k: i64 = shl %n, %three
+  $e = memset %p, %b, %k, $s
+  return %n, $e
+}""",
+        ),
+        (
+            "bad_fill_byte",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  %v: i64 = const -1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    $g = block {
+      %c: i1 = icmp.ult %i, %n
+      if %c {
+        %d: i64 = shl %i, %three
+        %q: ptr = ptradd %p, %d
+        $m = store %q, %v, $l align=8
+        exit 1, $m
+      } else {
+        yield
+      }
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %one
+    next %j, $g
+  }
+  return %r, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %three: i64 = const 3
+  %b: i8 = const 254
+  %k: i64 = shl %n, %three
+  $e = memset %p, %b, %k, $s
+  return %n, $e
+}""",
+        ),
+        (
+            "bad_fill_result",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  %v: i64 = const -1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    $g = block {
+      %c: i1 = icmp.ult %i, %n
+      if %c {
+        %d: i64 = shl %i, %three
+        %q: ptr = ptradd %p, %d
+        $m = store %q, %v, $l align=8
+        exit 1, $m
+      } else {
+        yield
+      }
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %one
+    next %j, $g
+  }
+  return %r, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %three: i64 = const 3
+  %b: i8 = const 255
+  %k: i64 = shl %n, %three
+  $e = memset %p, %b, %k, $s
+  return %k, $e
+}""",
+        ),
+        (
+            "bad_fill_one_more",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  %v: i64 = const -1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    $g = block {
+      %c: i1 = icmp.ule %i, %n
+      if %c {
+        %d: i64 = shl %i, %three
+        %q: ptr = ptradd %p, %d
+        $m = store %q, %v, $l align=8
+        exit 1, $m
+      } else {
+        yield
+      }
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %one
+    next %j, $g
+  }
+  return %r, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %three: i64 = const 3
+  %b: i8 = const 255
+  %k: i64 = shl %n, %three
+  $e = memset %p, %b, %k, $s
+  return %n, $e
+}""",
+        ),
+        (
+            "bad_fill_two_bytes",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  %v: i64 = const 0xff00ff00ff00ff
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    $g = block {
+      %c: i1 = icmp.ult %i, %n
+      if %c {
+        %d: i64 = shl %i, %three
+        %q: ptr = ptradd %p, %d
+        $m = store %q, %v, $l align=8
+        exit 1, $m
+      } else {
+        yield
+      }
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %one
+    next %j, $g
+  }
+  return %r, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %three: i64 = const 3
+  %b: i8 = const 255
+  %k: i64 = shl %n, %three
+  $e = memset %p, %b, %k, $s
+  return %n, $e
 }""",
         ),
         (

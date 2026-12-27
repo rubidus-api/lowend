@@ -15,7 +15,9 @@ static const g_pass builtin_passes[] = {
     {"divc", false, g_pass_div, G_PASS_EVERY},
     {"inline", false, g_pass_inline, G_PASS_SETTLED},
     {"skip", false, g_pass_skip, G_PASS_SETTLED},
+    {"fill", false, g_pass_fill, G_PASS_SETTLED},
     {"short", false, g_pass_short, G_PASS_LAST},
+    {"late", false, g_pass_late, G_PASS_LAST},
     {"facts", false, g_pass_facts, G_PASS_LAST},
 };
 
@@ -76,6 +78,14 @@ g_err g_pass_clone_decls(const g_mod *src, g_mod *dst) {
         memcpy(cp, fn, fl + 1);
         const char *p = cp;
         if ((e = g_vec_push(&dst->files, &dst->arena, &p, nullptr)) != G_OK) goto fail;
+    }
+    for (uint32_t i = 0; i < src->fnames.len; i++) {
+        g_name x = *(const g_name *)g_vec_at(&src->fnames, i);
+        void *cp;
+        if ((e = g_arena_alloc(&dst->arena, (size_t)x.len + 1, 1, &cp)) != G_OK) goto fail;
+        memcpy(cp, x.s, x.len);
+        x.s = cp;
+        if ((e = g_vec_push(&dst->fnames, &dst->arena, &x, nullptr)) != G_OK) goto fail;
     }
     for (uint32_t i = 0; i < src->locs.len; i++) {
         const g_locinfo *l = g_vec_at(&src->locs, i);

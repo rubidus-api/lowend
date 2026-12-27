@@ -1715,7 +1715,7 @@ static void test_trap_records(void) {
     free(exp);
     /* a message with a zero byte: the record holds every byte, as `lowend run` writes them (cli_test) */
     static const char zt[] = "gir 1 ptrbits=64\ntrap 7 \"a\\x00b\" exit=9\nfile 0 \"z.low\"\n\nfunc @f($0) -> (st) {\n  trap $0 code=7 !0:4\n}\n";
-    static const char want[] = "\x07\0\0\0\x09\0\0\0\x16\0\0\0trap 7: a\0b at z.low:4";
+    static const char want[] = "\x07\0\0\0\x09\0\0\0\x1b\0\0\0trap 7: a\0b at z.low:4 in f";
     CHECK(g_parse_mod(&g, zt, sizeof zt - 1, nullptr) == G_OK);
     CHECK(m_mod_init(&m, t_x64_target()) == G_OK);
     g_arena_init(&a, 0);

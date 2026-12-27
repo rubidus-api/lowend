@@ -50,7 +50,9 @@ func @safe_div(%a: i64, %b: i64, $s) -> (i64, st) {
 - Integers are written in decimal, negative decimal or `0x` hexadecimal, and must fit the type. Floats are
   written in hexadecimal, `0x1.8p+0` for 1.5, or as `inf`, `-inf`, `nan`, `nan:0xPAYLOAD`.
 - Attributes follow the operands as `key=value`, in the order this page gives them.
-- `!1:42` at the end of a line, before a `{`, says that it comes from line 42 of file 1.
+- `!1:42` at the end of a line, before a `{`, says that it comes from line 42 of file 1. A trap
+  tells it, with the function: `trap 1: integer overflow at main.src:42 in f`. The function is the one the line
+  stands in; `!1:42 @g` names another, as `lowend opt` writes for what it inlined from `@g`. No symbol `@g` need exist.
 
 `lowend fmt` prints the canonical text: values numbered from 0 in each function, one spelling for each number.
 The same module always has the same canonical text.
