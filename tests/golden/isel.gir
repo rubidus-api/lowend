@@ -1,0 +1,603 @@
+gir 1 ptrbits=64
+trap 1 "out of range" exit=9
+trap 2 "overflow" exit=101
+
+func @index(%0: ptr, %1: i64, $2) -> (i64, st) {
+  %3: i64 = const 3
+  %4: i64 = const 100
+  %5: i64 = const 2
+  %6: i1 = icmp.uge %1, %4
+  $7 = trapif %6, $2 code=1
+  %8: i64 = add %1, %5
+  %9: i64 = shl %8, %3
+  %10: ptr = ptradd %0, %9
+  %11: i64, $12 = load %10, $7 align=8
+  return %11, $12
+}
+
+func @field(%0: ptr, $1) -> (i32, st) {
+  %2: i64 = const 8
+  %3: i64 = const 4
+  %4: i32 = const -1
+  %5: ptr = ptradd %0, %2
+  %6: ptr = ptradd %5, %3
+  %7: i32, $8 = load %6, $1 align=4
+  $9 = store %5, %4, $8 align=4
+  return %7, $9
+}
+
+func @frame(%0: i64, %1: i64, $2) -> (i64, st) {
+  %3: ptr, $4 = slot $2 size=32 align=8
+  %5: i64 = const 3
+  %6: i64 = const 1
+  %7: i64 = and %0, %5
+  %8: i64 = shl %7, %5
+  %9: ptr = ptradd %3, %8
+  $10 = store %9, %1, $4 align=8
+  %11: i64 = and %1, %5
+  %12: i64 = shl %11, %5
+  %13: ptr = ptradd %3, %12
+  %14: i64, $15 = load %13, $10 align=8
+  %16: i64 = add %14, %6
+  return %16, $15
+}
+
+func @pick(%0: i64, %1: i64, %2: i64) -> (i64) {
+  %3: i64 = const 10
+  %4: i1 = icmp.slt %3, %0
+  %5: i64 = select %4, %1, %2
+  return %5
+}
+
+func @sum(%0: i64, %1: i64, $2) -> (i64, st) {
+  %3: i64, %4: i1 = addo.s %0, %1
+  $5 = trapif %4, $2 code=2
+  %6: i64 = const 5
+  %7: i64 = mul %3, %6
+  return %7, $5
+}
+
+func @both(%0: i64, %1: i64) -> (i64) {
+  %2: i64 = const 0
+  %3: i1 = icmp.eq %0, %2
+  %4: i64 = zext %3
+  %5: i64 = select %3, %1, %0
+  %6: i64 = add %4, %5
+  return %6
+}
+
+func @byte(%0: i8, %1: i8) -> (i8) {
+  %2: i8 = const 200
+  %3: i1 = icmp.slt %0, %2
+  %4: i8 = select %3, %1, %2
+  return %4
+}
+
+; a divisor known when the code is made decides which of the two traps can come
+func @divk(%0: i32, %1: i64, $2) -> (i32, i32, i64, st) {
+  %3: i32 = const 10
+  %4: i32 = const -1
+  %5: i64 = const 0
+  %6: i32, $7 = div.s %0, %3, $2
+  %8: i32, $9 = rem.s %0, %4, $7
+  %10: i64, $11 = div.u %1, %5, $9
+  return %6, %8, %10, $11
+}
+
+func @divm(%0: i32, %1: i64, $2) -> (i32, i64, st) {
+  %3: i32 = const -1
+  %4: i64 = const 10
+  %5: i32, $6 = div.s %0, %3, $2
+  %7: i64, $8 = rem.u %1, %4, $6
+  return %5, %7, $8
+}
+
+func @divw(%0: i128, $1) -> (i128, i128, st) {
+  %2: i128 = const 10
+  %3: i128 = const -1
+  %4: i128, $5 = div.u %0, %2, $1
+  %6: i128, $7 = div.s %0, %3, $5
+  return %4, %6, $7
+}
+
+; a float comparison read straight from the flags, each predicate under an if, a select and a trapif
+func @fcond64(%0: f64, %1: f64) -> (i64) {
+  %2: i64 = const 0
+  %3: i64 = const 1
+  %4: i64 = add %2, %2
+  %5: i64 = add %4, %3
+  %6: i1 = fcmp.oeq %0, %1
+  %7: i64 = if %6 {
+    yield %5
+  } else {
+    yield %4
+  }
+  %8: i64 = add %7, %7
+  %9: i64 = add %8, %3
+  %10: i1 = fcmp.one %0, %1
+  %11: i64 = select %10, %9, %8
+  %12: i64 = add %11, %11
+  %13: i64 = add %12, %3
+  %14: i1 = fcmp.olt %0, %1
+  %15: i64 = if %14 {
+    yield %13
+  } else {
+    yield %12
+  }
+  %16: i64 = add %15, %15
+  %17: i64 = add %16, %3
+  %18: i1 = fcmp.ole %0, %1
+  %19: i64 = select %18, %17, %16
+  %20: i64 = add %19, %19
+  %21: i64 = add %20, %3
+  %22: i1 = fcmp.ogt %0, %1
+  %23: i64 = if %22 {
+    yield %21
+  } else {
+    yield %20
+  }
+  %24: i64 = add %23, %23
+  %25: i64 = add %24, %3
+  %26: i1 = fcmp.oge %0, %1
+  %27: i64 = select %26, %25, %24
+  %28: i64 = add %27, %27
+  %29: i64 = add %28, %3
+  %30: i1 = fcmp.ord %0, %1
+  %31: i64 = if %30 {
+    yield %29
+  } else {
+    yield %28
+  }
+  %32: i64 = add %31, %31
+  %33: i64 = add %32, %3
+  %34: i1 = fcmp.ueq %0, %1
+  %35: i64 = select %34, %33, %32
+  %36: i64 = add %35, %35
+  %37: i64 = add %36, %3
+  %38: i1 = fcmp.une %0, %1
+  %39: i64 = if %38 {
+    yield %37
+  } else {
+    yield %36
+  }
+  %40: i64 = add %39, %39
+  %41: i64 = add %40, %3
+  %42: i1 = fcmp.ult %0, %1
+  %43: i64 = select %42, %41, %40
+  %44: i64 = add %43, %43
+  %45: i64 = add %44, %3
+  %46: i1 = fcmp.ule %0, %1
+  %47: i64 = if %46 {
+    yield %45
+  } else {
+    yield %44
+  }
+  %48: i64 = add %47, %47
+  %49: i64 = add %48, %3
+  %50: i1 = fcmp.ugt %0, %1
+  %51: i64 = select %50, %49, %48
+  %52: i64 = add %51, %51
+  %53: i64 = add %52, %3
+  %54: i1 = fcmp.uge %0, %1
+  %55: i64 = if %54 {
+    yield %53
+  } else {
+    yield %52
+  }
+  %56: i64 = add %55, %55
+  %57: i64 = add %56, %3
+  %58: i1 = fcmp.uno %0, %1
+  %59: i64 = select %58, %57, %56
+  %60: i64 = add %59, %59
+  %61: i64 = add %60, %3
+  %62: i1 = fcmp.oeq %1, %0
+  %63: i64 = select %62, %61, %60
+  %64: i64 = add %63, %63
+  %65: i64 = add %64, %3
+  %66: i1 = fcmp.one %1, %0
+  %67: i64 = if %66 {
+    yield %65
+  } else {
+    yield %64
+  }
+  %68: i64 = add %67, %67
+  %69: i64 = add %68, %3
+  %70: i1 = fcmp.olt %1, %0
+  %71: i64 = select %70, %69, %68
+  %72: i64 = add %71, %71
+  %73: i64 = add %72, %3
+  %74: i1 = fcmp.ole %1, %0
+  %75: i64 = if %74 {
+    yield %73
+  } else {
+    yield %72
+  }
+  %76: i64 = add %75, %75
+  %77: i64 = add %76, %3
+  %78: i1 = fcmp.ogt %1, %0
+  %79: i64 = select %78, %77, %76
+  %80: i64 = add %79, %79
+  %81: i64 = add %80, %3
+  %82: i1 = fcmp.oge %1, %0
+  %83: i64 = if %82 {
+    yield %81
+  } else {
+    yield %80
+  }
+  %84: i64 = add %83, %83
+  %85: i64 = add %84, %3
+  %86: i1 = fcmp.ord %1, %0
+  %87: i64 = select %86, %85, %84
+  %88: i64 = add %87, %87
+  %89: i64 = add %88, %3
+  %90: i1 = fcmp.ueq %1, %0
+  %91: i64 = if %90 {
+    yield %89
+  } else {
+    yield %88
+  }
+  %92: i64 = add %91, %91
+  %93: i64 = add %92, %3
+  %94: i1 = fcmp.une %1, %0
+  %95: i64 = select %94, %93, %92
+  %96: i64 = add %95, %95
+  %97: i64 = add %96, %3
+  %98: i1 = fcmp.ult %1, %0
+  %99: i64 = if %98 {
+    yield %97
+  } else {
+    yield %96
+  }
+  %100: i64 = add %99, %99
+  %101: i64 = add %100, %3
+  %102: i1 = fcmp.ule %1, %0
+  %103: i64 = select %102, %101, %100
+  %104: i64 = add %103, %103
+  %105: i64 = add %104, %3
+  %106: i1 = fcmp.ugt %1, %0
+  %107: i64 = if %106 {
+    yield %105
+  } else {
+    yield %104
+  }
+  %108: i64 = add %107, %107
+  %109: i64 = add %108, %3
+  %110: i1 = fcmp.uge %1, %0
+  %111: i64 = select %110, %109, %108
+  %112: i64 = add %111, %111
+  %113: i64 = add %112, %3
+  %114: i1 = fcmp.uno %1, %0
+  %115: i64 = if %114 {
+    yield %113
+  } else {
+    yield %112
+  }
+  return %115
+}
+
+func @fcond32(%0: f32, %1: f32) -> (i64) {
+  %2: i64 = const 0
+  %3: i64 = const 1
+  %4: i64 = add %2, %2
+  %5: i64 = add %4, %3
+  %6: i1 = fcmp.oeq %0, %1
+  %7: i64 = if %6 {
+    yield %5
+  } else {
+    yield %4
+  }
+  %8: i64 = add %7, %7
+  %9: i64 = add %8, %3
+  %10: i1 = fcmp.one %0, %1
+  %11: i64 = select %10, %9, %8
+  %12: i64 = add %11, %11
+  %13: i64 = add %12, %3
+  %14: i1 = fcmp.olt %0, %1
+  %15: i64 = if %14 {
+    yield %13
+  } else {
+    yield %12
+  }
+  %16: i64 = add %15, %15
+  %17: i64 = add %16, %3
+  %18: i1 = fcmp.ole %0, %1
+  %19: i64 = select %18, %17, %16
+  %20: i64 = add %19, %19
+  %21: i64 = add %20, %3
+  %22: i1 = fcmp.ogt %0, %1
+  %23: i64 = if %22 {
+    yield %21
+  } else {
+    yield %20
+  }
+  %24: i64 = add %23, %23
+  %25: i64 = add %24, %3
+  %26: i1 = fcmp.oge %0, %1
+  %27: i64 = select %26, %25, %24
+  %28: i64 = add %27, %27
+  %29: i64 = add %28, %3
+  %30: i1 = fcmp.ord %0, %1
+  %31: i64 = if %30 {
+    yield %29
+  } else {
+    yield %28
+  }
+  %32: i64 = add %31, %31
+  %33: i64 = add %32, %3
+  %34: i1 = fcmp.ueq %0, %1
+  %35: i64 = select %34, %33, %32
+  %36: i64 = add %35, %35
+  %37: i64 = add %36, %3
+  %38: i1 = fcmp.une %0, %1
+  %39: i64 = if %38 {
+    yield %37
+  } else {
+    yield %36
+  }
+  %40: i64 = add %39, %39
+  %41: i64 = add %40, %3
+  %42: i1 = fcmp.ult %0, %1
+  %43: i64 = select %42, %41, %40
+  %44: i64 = add %43, %43
+  %45: i64 = add %44, %3
+  %46: i1 = fcmp.ule %0, %1
+  %47: i64 = if %46 {
+    yield %45
+  } else {
+    yield %44
+  }
+  %48: i64 = add %47, %47
+  %49: i64 = add %48, %3
+  %50: i1 = fcmp.ugt %0, %1
+  %51: i64 = select %50, %49, %48
+  %52: i64 = add %51, %51
+  %53: i64 = add %52, %3
+  %54: i1 = fcmp.uge %0, %1
+  %55: i64 = if %54 {
+    yield %53
+  } else {
+    yield %52
+  }
+  %56: i64 = add %55, %55
+  %57: i64 = add %56, %3
+  %58: i1 = fcmp.uno %0, %1
+  %59: i64 = select %58, %57, %56
+  %60: i64 = add %59, %59
+  %61: i64 = add %60, %3
+  %62: i1 = fcmp.oeq %1, %0
+  %63: i64 = select %62, %61, %60
+  %64: i64 = add %63, %63
+  %65: i64 = add %64, %3
+  %66: i1 = fcmp.one %1, %0
+  %67: i64 = if %66 {
+    yield %65
+  } else {
+    yield %64
+  }
+  %68: i64 = add %67, %67
+  %69: i64 = add %68, %3
+  %70: i1 = fcmp.olt %1, %0
+  %71: i64 = select %70, %69, %68
+  %72: i64 = add %71, %71
+  %73: i64 = add %72, %3
+  %74: i1 = fcmp.ole %1, %0
+  %75: i64 = if %74 {
+    yield %73
+  } else {
+    yield %72
+  }
+  %76: i64 = add %75, %75
+  %77: i64 = add %76, %3
+  %78: i1 = fcmp.ogt %1, %0
+  %79: i64 = select %78, %77, %76
+  %80: i64 = add %79, %79
+  %81: i64 = add %80, %3
+  %82: i1 = fcmp.oge %1, %0
+  %83: i64 = if %82 {
+    yield %81
+  } else {
+    yield %80
+  }
+  %84: i64 = add %83, %83
+  %85: i64 = add %84, %3
+  %86: i1 = fcmp.ord %1, %0
+  %87: i64 = select %86, %85, %84
+  %88: i64 = add %87, %87
+  %89: i64 = add %88, %3
+  %90: i1 = fcmp.ueq %1, %0
+  %91: i64 = if %90 {
+    yield %89
+  } else {
+    yield %88
+  }
+  %92: i64 = add %91, %91
+  %93: i64 = add %92, %3
+  %94: i1 = fcmp.une %1, %0
+  %95: i64 = select %94, %93, %92
+  %96: i64 = add %95, %95
+  %97: i64 = add %96, %3
+  %98: i1 = fcmp.ult %1, %0
+  %99: i64 = if %98 {
+    yield %97
+  } else {
+    yield %96
+  }
+  %100: i64 = add %99, %99
+  %101: i64 = add %100, %3
+  %102: i1 = fcmp.ule %1, %0
+  %103: i64 = select %102, %101, %100
+  %104: i64 = add %103, %103
+  %105: i64 = add %104, %3
+  %106: i1 = fcmp.ugt %1, %0
+  %107: i64 = if %106 {
+    yield %105
+  } else {
+    yield %104
+  }
+  %108: i64 = add %107, %107
+  %109: i64 = add %108, %3
+  %110: i1 = fcmp.uge %1, %0
+  %111: i64 = select %110, %109, %108
+  %112: i64 = add %111, %111
+  %113: i64 = add %112, %3
+  %114: i1 = fcmp.uno %1, %0
+  %115: i64 = if %114 {
+    yield %113
+  } else {
+    yield %112
+  }
+  return %115
+}
+
+func @ftrap_oeq(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.oeq %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_one(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.one %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_olt(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.olt %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_ole(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.ole %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_ogt(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.ogt %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_oge(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.oge %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_ord(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.ord %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_ueq(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.ueq %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_une(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.une %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_ult(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.ult %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_ule(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.ule %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_ugt(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.ugt %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_uge(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.uge %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @ftrap_uno(%0: f64, %1: f64, $2) -> (f64, st) {
+  %3: i1 = fcmp.uno %0, %1
+  $4 = trapif %3, $2 code=1
+  return %0, $4
+}
+
+func @tst(%0: i64, %1: i32, %2: i8, %3: i64) -> (i64) {
+  %4: i64 = const 0
+  %5: i32 = const 0
+  %6: i8 = const 0
+  %7: i64 = const 6
+  %8: i64 = const -8
+  %9: i32 = const -2147483648
+  %10: i8 = const -128
+  %11: i64 = const 1
+  %12: i64 = and %0, %7
+  %13: i1 = icmp.eq %12, %4
+  %14: i64 = select %13, %11, %3
+  %15: i64 = and %0, %8
+  %16: i1 = icmp.ne %15, %4
+  %17: i64 = select %16, %14, %7
+  %18: i32 = and %1, %9
+  %19: i1 = icmp.eq %18, %5
+  %20: i64 = select %19, %17, %8
+  %21: i8 = and %2, %10
+  %22: i1 = icmp.ne %21, %6
+  %23: i64 = select %22, %20, %0
+  %24: i64 = and %0, %3
+  %25: i1 = icmp.eq %24, %4
+  %26: i64 = select %25, %23, %4
+  %27: i64 = and %3, %7
+  %28: i1 = icmp.eq %27, %7
+  %29: i64 = select %28, %26, %11
+  return %29
+}
+
+func @neg(%0: i64, %1: i32, %2: i8) -> (i64, i32, i8, i64) {
+  %3: i64 = const 0
+  %4: i32 = const 0
+  %5: i8 = const 0
+  %6: i64 = const 5
+  %7: i64 = sub %3, %0
+  %8: i32 = sub %4, %1
+  %9: i8 = sub %5, %2
+  %10: i64 = sub %6, %0
+  return %7, %8, %9, %10
+}
+
+func @twice(%0: i64, %1: i64) -> (i64) {
+  %2: i1 = icmp.slt %0, %1
+  %3: i64 = const 1
+  %4: i64 = if %2 {
+    %5: i64 = add %0, %3
+    yield %5
+  } else {
+    yield %1
+  }
+  %6: i64 = if %2 {
+    yield %4
+  } else {
+    %7: i64 = mul %4, %0
+    yield %7
+  }
+  return %6
+}
+
+func @tst_high(%0: i64, %1: i64, %2: i64) -> (i64) {
+  %3: i64 = const 0
+  %4: i64 = const -8
+  %5: i64 = and %0, %4
+  %6: i1 = icmp.eq %5, %3
+  %7: i64 = select %6, %1, %2
+  return %7
+}

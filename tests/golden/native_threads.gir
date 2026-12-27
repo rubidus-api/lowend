@@ -1,0 +1,127 @@
+gir 1 ptrbits=64
+extern @c_race(i64, st) -> (i64, st)
+
+func @race(%0: i64, $1) -> (i64, st) {
+  %2: i64, $3 = call @c_race(%0, $1)
+  return %2, $3
+}
+
+func @x_add(%0: ptr, %1: i64, $2) -> (st) export {
+  %3: i64 = const 0
+  %4: i64 = const 1
+  $5 = loop (%6: i64 = %3, $7 = $2) {
+    %8: i1 = icmp.uge %6, %1
+    if %8 {
+      exit 1, $7
+    } else {
+      yield
+    }
+    %9: i64, $10 = armw.add.seq_cst %0, %4, $7
+    %11: i64 = add %6, %4
+    next %11, $10
+  }
+  return $5
+}
+
+func @x_sub(%0: ptr, %1: i64, $2) -> (st) export {
+  %3: i64 = const 0
+  %4: i64 = const 1
+  $5 = loop (%6: i64 = %3, $7 = $2) {
+    %8: i1 = icmp.uge %6, %1
+    if %8 {
+      exit 1, $7
+    } else {
+      yield
+    }
+    %9: i64, $10 = armw.sub.relaxed %0, %4, $7
+    %11: i64 = add %6, %4
+    next %11, $10
+  }
+  return $5
+}
+
+func @x_toggle(%0: ptr, %1: i64, %2: i64, $3) -> (i64, st) export {
+  %4: i64 = const 0
+  %5: i64 = const 1
+  %6: i64, $7 = loop (%8: i64 = %4, %9: i64 = %4, %10: i64 = %4, $11 = $3) {
+    %12: i1 = icmp.uge %8, %2
+    if %12 {
+      exit 1, %10, $11
+    } else {
+      yield
+    }
+    %13: i64, $14 = armw.xor.acq_rel %0, %1, $11
+    %15: i64 = and %13, %1
+    %16: i1 = icmp.ne %15, %9
+    %17: i64 = zext %16
+    %18: i64 = add %10, %17
+    %19: i64 = xor %9, %1
+    %20: i64 = add %8, %5
+    next %20, %19, %18, $14
+  }
+  return %6, $7
+}
+
+func @x_orand(%0: ptr, %1: i32, %2: i64, $3) -> (i64, st) export {
+  %4: i64 = const 0
+  %5: i64 = const 1
+  %6: i32 = const 0
+  %7: i32 = const -1
+  %8: i32 = xor %1, %7
+  %9: i64, $10 = loop (%11: i64 = %4, %12: i64 = %4, $13 = $3) {
+    %14: i1 = icmp.uge %11, %2
+    if %14 {
+      exit 1, %12, $13
+    } else {
+      yield
+    }
+    %15: i32, $16 = armw.or.seq_cst %0, %1, $13
+    %17: i32 = and %15, %1
+    %18: i1 = icmp.ne %17, %6
+    %19: i32, $20 = armw.and.release %0, %8, $16
+    %21: i32 = and %19, %1
+    %22: i1 = icmp.eq %21, %6
+    %23: i1 = or %18, %22
+    %24: i64 = zext %23
+    %25: i64 = add %12, %24
+    %26: i64 = add %11, %5
+    next %26, %25, $20
+  }
+  return %9, $10
+}
+
+func @x_cas(%0: ptr, %1: i64, $2) -> (st) export {
+  %3: i64 = const 0
+  %4: i64 = const 1
+  %5: i32 = const 1
+  $6 = loop (%7: i64 = %3, $8 = $2) {
+    %9: i1 = icmp.uge %7, %1
+    if %9 {
+      exit 1, $8
+    } else {
+      yield
+    }
+    %10: i32, $11 = aload.relaxed %0, $8
+    %12: i32 = add %10, %5
+    %13: i32, %14: i1, $15 = acas.seq_cst %0, %10, %12, $11
+    %16: i64 = zext %14
+    %17: i64 = add %7, %16
+    next %17, $15
+  }
+  return $6
+}
+
+func @x_sb(%0: ptr, %1: ptr, $2) -> (i32, st) export {
+  %3: i32 = const 1
+  $4 = astore.seq_cst %0, %3, $2
+  %5: i32, $6 = aload.seq_cst %1, $4
+  return %5, $6
+}
+
+func @x_sbf(%0: ptr, %1: ptr, $2) -> (i32, st) export {
+  %3: i32 = const 1
+  $4 = astore.relaxed %0, %3, $2
+  $5 = fence.seq_cst $4
+  %6: i32, $7 = aload.relaxed %1, $5
+  return %6, $7
+}

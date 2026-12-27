@@ -1,0 +1,15 @@
+# recursion ten thousand calls deep
+fn down(n) {
+  if n == 0 {
+    return 0;
+  }
+  return n + down(n - 1);
+}
+fn main(n) {
+  return down(n);
+}
+
+#> 0 => 0
+#> 1 => 1
+#> 100 => 5050
+#> 10000 => 0x0000000002fb0408

@@ -1,0 +1,9 @@
+# the remainder traps on MIN % -1 too
+fn main(a, b) {
+  var r = a % b;
+  return r;
+}
+
+#> -9223372036854775808 3 => -2
+#> -9223372036854775808 -1 => exit 3: 'rem.s' trapped (no trap code) at remmin.mini:3
+#> 9 0 => exit 3: 'rem.s' trapped (no trap code) at remmin.mini:3

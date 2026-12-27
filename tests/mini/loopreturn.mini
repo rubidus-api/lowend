@@ -1,0 +1,19 @@
+# return from inside a loop that never ends by its condition
+fn first_square_above(n) {
+  var i = 0;
+  while 1 {
+    if i * i > n {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+fn main(n) {
+  return first_square_above(n) * 10 + first_square_above(n / 2);
+}
+
+#> 0 => 11
+#> 1 => 21
+#> 50 => 86
+#> 9999 => 1071

@@ -1,0 +1,1527 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="lowend-source-hash" content="eddd49b86d902faced750b2495f6735f678043872f2180888539e6376fd5b6d3">
+  <title>lowend 내부 구조·수학적 기반·최적화 아키텍처</title>
+  <style>
+:root {
+  --ink: #0f172a;
+  --muted: #475569;
+  --line: #cbd5e1;
+  --soft: #f8fafc;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --teal: #0f766e;
+  --purple: #6d28d9;
+  --amber: #b45309;
+  --red: #b91c1c;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #f1f5f9;
+  color: var(--ink);
+  font-family: "Noto Sans CJK KR", "Noto Sans", system-ui, -apple-system, sans-serif;
+  font-size: 8.55pt;
+  line-height: 1.44;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.page {
+  max-width: 210mm;
+  margin: 18px auto;
+  padding: 14mm 12mm;
+  background: #ffffff;
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08);
+  border-radius: 6px;
+}
+@page {
+  size: A4;
+  margin: 9.5mm 9.5mm 11mm 9.5mm;
+  @bottom-left {
+    content: "lowend 아키텍처·수학적 기반·최적화 백서";
+    font-family: "Noto Sans CJK KR", sans-serif;
+    font-size: 7.2pt;
+    color: #64748b;
+  }
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font-family: "Noto Sans CJK KR", sans-serif;
+    font-size: 7.2pt;
+    color: #64748b;
+  }
+}
+@media print {
+  body { background: #ffffff; }
+  .page { max-width: none; margin: 0; padding: 0; box-shadow: none; border-radius: 0; }
+  .page-break { break-before: page; page-break-before: always; }
+}
+.hero {
+  border-bottom: 3px solid var(--accent);
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+}
+.hero .kicker {
+  font-size: 8.2pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.hero h1 {
+  margin: 4px 0 6px;
+  font-family: "Noto Serif CJK KR", "Noto Sans CJK KR", serif;
+  font-size: 20pt;
+  line-height: 1.25;
+  color: #0f172a;
+}
+.hero .subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 9.8pt;
+}
+.meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 10px;
+  font-size: 8.2pt;
+  color: #334155;
+}
+.meta-strip code {
+  background: #e2e8f0;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: "Noto Sans Mono CJK KR", monospace;
+  font-size: 7.9pt;
+}
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+.kpi {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.kpi .val {
+  font-size: 14.5pt;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.15;
+}
+.kpi .lbl {
+  font-size: 7.8pt;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.kpi.teal { border-top-color: var(--teal); }
+.kpi.purple { border-top-color: var(--purple); }
+.kpi.amber { border-top-color: var(--amber); }
+h2 {
+  margin: 10px 0 6px;
+  padding-bottom: 3px;
+  border-bottom: 1.6px solid #cbd5e1;
+  font-size: 11.8pt;
+  color: #0f172a;
+  break-after: avoid;
+}
+h2 .sec-no {
+  display: inline-block;
+  background: var(--accent);
+  color: #fff;
+  font-size: 8.4pt;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+h3 {
+  margin: 8px 0 4px;
+  font-size: 9.4pt;
+  color: #1e3a8a;
+  break-after: avoid;
+}
+p { margin: 3px 0 5px; }
+ul { margin: 3px 0 6px 16px; padding: 0; }
+li { margin-bottom: 2px; }
+code {
+  font-family: "Noto Sans Mono CJK KR", monospace;
+  font-size: 7.7pt;
+  background: #f1f5f9;
+  padding: 0.4px 3px;
+  border-radius: 3px;
+  color: #0f172a;
+}
+pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-family: "Noto Sans Mono CJK KR", monospace;
+  font-size: 7.0pt;
+  line-height: 1.42;
+  overflow-x: auto;
+  margin: 4px 0 6px;
+  break-inside: avoid;
+}
+.diagram-card {
+  margin: 6px 0 8px;
+  padding: 5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  break-inside: avoid;
+}
+.diagram-card figcaption {
+  margin-top: 3px;
+  font-size: 7.6pt;
+  color: var(--muted);
+  text-align: center;
+}
+.math-box {
+  margin: 5px 0 7px;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border-left: 3.5px solid var(--purple);
+  border-top: 1px solid #e2e8f0;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  border-radius: 0 6px 6px 0;
+  font-size: 8.2pt;
+  break-inside: avoid;
+}
+.math-box .mt {
+  font-size: 8.2pt;
+  font-weight: 700;
+  color: var(--purple);
+  margin-bottom: 2px;
+}
+.eq {
+  font-family: "Noto Serif CJK KR", "Noto Serif", Georgia, serif;
+  font-size: 9.0pt;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 3px 8px;
+  margin: 3px 0;
+  text-align: center;
+}
+.callout {
+  margin: 6px 0 7px;
+  padding: 6px 10px;
+  background: var(--accent-soft);
+  border-left: 3.5px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  font-size: 8.1pt;
+  break-inside: avoid;
+}
+.callout.warn {
+  background: #fffbeb;
+  border-left-color: #d97706;
+}
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  break-inside: avoid;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 4px 0 6px;
+  font-size: 7.7pt;
+}
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td {
+  border: 1px solid #cbd5e1;
+  padding: 3px 5.5px;
+  vertical-align: top;
+  text-align: left;
+}
+th {
+  background: #e2e8f0;
+  font-weight: 700;
+  color: #0f172a;
+}
+tbody tr:nth-child(even) { background: #f8fafc; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.compact { font-size: 6.95pt; line-height: 1.32; }
+table.compact th, table.compact td { padding: 1.8px 4px; }
+.two-col .eq { font-size: 7.9pt; padding: 3px 5px; }
+table.ultra { font-size: 6.0pt; line-height: 1.16; }
+table.ultra th, table.ultra td { padding: 0.9px 3.0px; }
+table.ultra code { font-size: 6.0pt; padding: 0 2px; }
+.badge {
+  display: inline-block;
+  font-size: 6.3pt;
+  font-weight: 600;
+  background: #e0e7ff;
+  color: #1e3a8a;
+  padding: 0 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.status {
+  display: inline-block;
+  font-size: 7.4pt;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.st-done { background: #dcfce7; color: #166534; }
+.st-plan { background: #ede9fe; color: #5b21b6; }
+.toc {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 14px;
+  margin: 10px 0 14px;
+  columns: 2;
+  column-gap: 20px;
+  font-size: 8.4pt;
+}
+.toc div { break-inside: avoid; margin: 2px 0; }
+.toc a { color: #1e3a8a; text-decoration: none; }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header class="hero">
+    <div class="kicker">Compiler Backend Architecture &amp; Formal Foundations</div>
+    <h1>lowend 내부 구조 · 수학적 기반 · 최적화 백서</h1>
+    <p class="subtitle">언어 독립 컴파일러 백엔드(G-IR → M-IR → x86-64)의 전체 설계, 핵심 수학 이론 및 코드 매핑, 최적화·검증 파이프라인 자동 생성 도해</p>
+    <div class="meta-strip">
+      <span>소스 지문: <code>eddd49b86d902fac</code></span>
+      <span>감시 파일: <code>80개</code></span>
+      <span>생성기: <code>docs/gen_architecture.py</code></span>
+      <span>자동 갱신: <code>make docs</code> / Git <code>pre-commit</code></span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <div><a href="#s1"><strong>1.</strong> 전체 개요 및 실시간 지표 대시보드</a></div>
+    <div><a href="#s2"><strong>2.</strong> 소스 모듈 계층 및 의존성 구조</a></div>
+    <div><a href="#s3"><strong>3.</strong> G-IR: RVSDG와 수학적 의미론</a></div>
+    <div><a href="#s4"><strong>4.</strong> M-IR, SysV ABI 격자, 스택 프레임</a></div>
+    <div><a href="#s5"><strong>5.</strong> 생존성·선형 스캔·평행 이동·배정 검증</a></div>
+    <div><a href="#s6"><strong>6.</strong> 최적화 아키텍처 및 패스 순서 불변성</a></div>
+    <div><a href="#s7"><strong>7.</strong> 형식 검증(Z3 SMT)과 4중 신뢰 사슬</a></div>
+    <div><a href="#s8"><strong>8.</strong> 전체 번역 절차와 바깥과의 상호작용</a></div>
+    <div><a href="#s9"><strong>9.</strong> 자동 갱신 체계 및 검증 규칙 전체 부록</a></div>
+  </nav>
+
+  <!-- 1장 -->
+  <section id="s1">
+    <h2><span class="sec-no">01</span>전체 개요 및 실시간 지표 대시보드</h2>
+    <p><code>lowend</code>는 C23으로 작성된 재사용 가능한 컴파일러 백엔드 라이브러리(<code>liblowend.a</code>) 및 명령행 도구(<code>lowend</code>)입니다. 프런트엔드가 특정 언어에 종속되지 않은 <strong>G-IR</strong>(계층적 영역 + 명시적 선형 상태 토큰 SSA)을 생성하면, 구조 검증기·최적화 파이프라인·타겟 독립 기계어 IR(<strong>M-IR</strong>)·x86-64 코드 생성기를 거쳐 외부 어셈블러/링커(GNU <code>as</code>/<code>ld</code> 및 LLVM <code>llvm-mc</code>/<code>ld.lld</code> 4조합)로 네이티브 실행 파일을 만듭니다.</p>
+
+    <div class="kpi-grid">
+      <div class="kpi"><div class="val">96개</div><div class="lbl">공개 헤더 + src 모듈 (32,053줄)</div></div>
+      <div class="kpi teal"><div class="val">81종</div><div class="lbl">G-IR 연산 (g_ops.inc)</div></div>
+      <div class="kpi amber"><div class="val">59개</div><div class="lbl">내장 검증 규칙 (G 41 + M 12 + 배정 6)</div></div>
+      <div class="kpi purple"><div class="val">127행</div><div class="lbl">x86-64 명령 테이블 (t_x64_ops.inc)</div></div>
+      <div class="kpi"><div class="val">10개</div><div class="lbl">g_pass 등록 패스 (상한 16라운드)</div></div>
+      <div class="kpi teal"><div class="val">162건</div><div class="lbl">Z3 규칙 증명 (i1..i128 전 폭)</div></div>
+      <div class="kpi amber"><div class="val">224종</div><div class="lbl">변이 시험 (mutants.sh 자동 집계)</div></div>
+      <div class="kpi purple"><div class="val">10개</div><div class="lbl">preserve_none 정수 인자 레지스터</div></div>
+    </div>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 355" width="100%" role="img" aria-label="lowend 전체 파이프라인 도해">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="343" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="24" y="30" font-size="11" font-weight="700" fill="#475569">주 컴파일 파이프라인 (정본 입력 → G-IR → 최적화 → M-IR → x86-64 → 실행 파일)</text>
+
+  <!-- 검증 띠의 바탕과 점선은 상자보다 먼저 그려 상자 뒤로 지나가게 한다 -->
+  <rect x="22" y="252" width="878" height="82" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <!-- Dashed oracle connectors -->
+  <line x1="238" y1="114" x2="140" y2="278" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arr-teal)"/>
+  <line x1="564" y1="114" x2="365" y2="278" stroke="#6d28d9" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arr-purple)"/>
+  <line x1="560" y1="226" x2="575" y2="278" stroke="#0e7490" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arr-teal)"/>
+  <line x1="852" y1="226" x2="800" y2="278" stroke="#be123c" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arr-red)"/>
+  <!-- Row 1: Front -> G-IR -> Verify -> Opt -> Lower -->
+  <g filter="url(#sh)"><rect x="22" y="48" width="122" height="66" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/><text x="83.0" y="67.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">입력 (.gir / API)</text><text x="83.0" y="85.0" text-anchor="middle" font-size="9.3" fill="#475569">언어 독립 프런트엔드</text><text x="83.0" y="100.8" text-anchor="middle" font-size="9.3" fill="#475569">g_parse · g_build</text></g>
+  <g filter="url(#sh)"><rect x="176" y="48" width="124" height="66" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="238.0" y="67.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">G-IR 모듈</text><text x="238.0" y="85.0" text-anchor="middle" font-size="9.3" fill="#475569">연산 81종 · RVSDG</text><text x="238.0" y="100.8" text-anchor="middle" font-size="9.3" fill="#475569">선형 상태 토큰 $s</text></g>
+  <g filter="url(#sh)"><rect x="332" y="48" width="124" height="66" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="394.0" y="67.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#92400e">g_verify</text><text x="394.0" y="85.0" text-anchor="middle" font-size="9.3" fill="#475569">규칙 41종 강제</text><text x="394.0" y="100.8" text-anchor="middle" font-size="9.3" fill="#475569">선형·지배·타입·ABI</text></g>
+  <g filter="url(#sh)"><rect x="488" y="48" width="152" height="66" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="564.0" y="67.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#4c1d95">g_pass (고정점)</text><text x="564.0" y="85.0" text-anchor="middle" font-size="9.3" fill="#475569">상한 16라운드 · -O0/-O1</text><text x="564.0" y="100.8" text-anchor="middle" font-size="9.3" fill="#475569">매 변경 후 g_verify</text></g>
+  <g filter="url(#sh)"><rect x="672" y="48" width="132" height="66" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="738.0" y="67.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0c4a6e">l_x64 하강</text><text x="738.0" y="85.0" text-anchor="middle" font-size="9.3" fill="#475569">영역 평탄화 · 선택</text><text x="738.0" y="100.8" text-anchor="middle" font-size="9.3" fill="#475569">SysV · preserve_none</text></g>
+  <g filter="url(#sh)"><rect x="822" y="48" width="78" height="66" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="861.0" y="67.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#92400e">m_verify</text><text x="861.0" y="85.0" text-anchor="middle" font-size="8.7" fill="#475569">12규칙</text><text x="861.0" y="100.8" text-anchor="middle" font-size="8.7" fill="#475569">SSA/플래그</text></g>
+
+  <line x1="144" y1="81" x2="174" y2="81" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="300" y1="81" x2="330" y2="81" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="456" y1="81" x2="486" y2="81" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="640" y1="81" x2="670" y2="81" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="804" y1="81" x2="820" y2="81" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <!-- Fixed point loop arc on g_pass -->
+  <path d="M 594 48 C 594 27, 534 27, 534 46" fill="none" stroke="#6d28d9" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-purple)"/>
+  <text x="564" y="24" text-anchor="middle" font-size="8.6" font-weight="600" fill="#6d28d9">변화 없을 때까지 반복</text>
+
+  <!-- Connector down from m_verify to Row 2 -->
+  <path d="M 861 114 L 861 138 L 78 138 L 78 158" fill="none" stroke="#334155" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arr)"/>
+
+  <!-- Row 2: Live -> Scan/Alloc -> Check -> Frame -> Asm -> o_tool -->
+  <g filter="url(#sh)"><rect x="22" y="160" width="118" height="66" rx="7" fill="#ecfeff" stroke="#0891b2" stroke-width="1.4"/><text x="81.0" y="179.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#155e75">m_live</text><text x="81.0" y="197.0" text-anchor="middle" font-size="9.3" fill="#475569">RPO 4-위치 수명</text><text x="81.0" y="212.8" text-anchor="middle" font-size="9.3" fill="#475569">후방향 고정점·구멍</text></g>
+  <g filter="url(#sh)"><rect x="172" y="160" width="134" height="66" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="239.0" y="179.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#14532d">m_scan / m_alloc</text><text x="239.0" y="197.0" text-anchor="middle" font-size="9.3" fill="#475569">선형 스캔 · 전량 스필</text><text x="239.0" y="212.8" text-anchor="middle" font-size="9.3" fill="#475569">m_moves 평행 이동</text></g>
+  <g filter="url(#sh)"><rect x="338" y="160" width="126" height="66" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="401.0" y="179.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#92400e">m_check (독립)</text><text x="401.0" y="197.0" text-anchor="middle" font-size="9.3" fill="#475569">배정 규칙 6종</text><text x="401.0" y="212.8" text-anchor="middle" font-size="9.3" fill="#475569">평탄 격자 추상 해석</text></g>
+  <g filter="url(#sh)"><rect x="496" y="160" width="128" height="66" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="560.0" y="179.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0c4a6e">frame · layout</text><text x="560.0" y="197.0" text-anchor="middle" font-size="9.3" fill="#475569">스택 틀 · 블록 순서</text><text x="560.0" y="212.8" text-anchor="middle" font-size="9.3" fill="#475569">CFI·프로브·루프 회전</text></g>
+  <g filter="url(#sh)"><rect x="656" y="160" width="118" height="66" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="715.0" y="179.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0c4a6e">l_asm</text><text x="715.0" y="197.0" text-anchor="middle" font-size="9.3" fill="#475569">AT&amp;T 텍스트 (127행)</text><text x="715.0" y="212.8" text-anchor="middle" font-size="9.3" fill="#475569">트랩 레코드 · .loc</text></g>
+  <g filter="url(#sh)"><rect x="804" y="160" width="96" height="66" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="852.0" y="179.8" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">o_tool</text><text x="852.0" y="197.0" text-anchor="middle" font-size="9.3" fill="#475569">GNU / LLVM</text><text x="852.0" y="212.8" text-anchor="middle" font-size="9.3" fill="#475569">4조합 링크</text></g>
+
+  <line x1="140" y1="193" x2="170" y2="193" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="306" y1="193" x2="336" y2="193" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="464" y1="193" x2="494" y2="193" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="624" y1="193" x2="654" y2="193" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="774" y1="193" x2="802" y2="193" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <!-- Verification / Oracle band -->
+  <text x="38" y="271" font-size="10.2" font-weight="700" fill="#334155">독립 오라클 · 형식 검증 계층 (liblowend.a 외부 분리 / 차등 비교)</text>
+
+  <g filter="url(#sh)"><rect x="38" y="280" width="196" height="44" rx="7" fill="#f0fdf4" stroke="#15803d" stroke-width="1.4"/><text x="136.0" y="298.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">g_run (참조 인터프리터)</text><text x="136.0" y="311.7" text-anchor="middle" font-size="8.6" fill="#475569">객체 기반 메모리 · 정밀 트랩 오라클</text></g>
+  <g filter="url(#sh)"><rect x="256" y="280" width="206" height="44" rx="7" fill="#f5f3ff" stroke="#6d28d9" stroke-width="1.4"/><text x="359.0" y="298.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#4c1d95">tests/gir_tv.py (Z3 SMT)</text><text x="359.0" y="311.7" text-anchor="middle" font-size="8.6" fill="#475569">번역 검증 · 규칙 162증명 · 증명서</text></g>
+  <g filter="url(#sh)"><rect x="484" y="280" width="192" height="44" rx="7" fill="#ecfeff" stroke="#0e7490" stroke-width="1.4"/><text x="580.0" y="298.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#155e75">tests/m_sim.c (M-IR 흉내기)</text><text x="580.0" y="311.7" text-anchor="middle" font-size="8.6" fill="#475569">미정의 비트 마스크 · x86-64 의미 검증</text></g>
+  <g filter="url(#sh)"><rect x="698" y="280" width="186" height="44" rx="7" fill="#fff1f2" stroke="#be123c" stroke-width="1.4"/><text x="791.0" y="298.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#881337">실제 CPU · 4조합 실행 비교</text><text x="791.0" y="311.7" text-anchor="middle" font-size="8.6" fill="#475569">as/llvm-mc × ld/ld.lld + 변이 시험</text></g>
+
+</svg>
+      <figcaption>도해 1. lowend 전체 컴파일 파이프라인(상·중단)과 4중 독립 오라클·형식 검증 계층(하단).</figcaption>
+    </figure>
+
+    <div class="callout">
+      <strong>핵심 설계 철학:</strong> ① <em>단일 진실원</em> — 연산/명령/검증 규칙은 테이블(<code>g_ops.inc</code>, <code>t_x64_ops.inc</code>, <code>G_VRULES</code>, <code>M_VRULES</code>, <code>M_CRULES</code>) 한 곳에만 정의합니다. ② <em>조기 실패와 정밀 거부</em> — 현재 버전이 내리지 못하는 입력은 조용히 잘못 번역하지 않고 이유와 위치를 보고합니다. ③ <em>검증자 분리</em> — 배정기(<code>m_scan</code>)와 배정 검증기(<code>m_check</code>), 최적화 패스(<code>g_pass</code>)와 번역 검증기(<code>tests/gir_tv.py</code>)가 서로 독립된 알고리즘을 사용합니다.
+    </div>
+  </section>
+
+  <!-- 2장 -->
+  <section id="s2" class="page-break">
+    <h2><span class="sec-no">02</span>소스 모듈 계층 및 의존성 구조</h2>
+    <p>라이브러리는 엄격한 단방향 계층 구조를 유지합니다. 클라이언트는 <code>include/lowend.h</code>만 보며, M-IR 계층(<code>m_*</code>)은 특정 CPU 헤더(<code>t_x64.h</code>)를 절대 포함하지 않습니다. 또한 라이브러리 전체에서 가변 전역 변수를 금지하여 재진입성·결정성·테스트 격리를 보장합니다.</p>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 350" width="100%" style="max-height:206px;display:block;margin:0 auto" role="img" aria-label="모듈 계층 및 의존성 DAG">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="338" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+
+  <!-- Hard boundary boxes -->
+  <rect x="20" y="18" width="880" height="44" rx="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="460" y="37" text-anchor="middle" font-size="10.2" font-weight="700" fill="#991b1b">격리 불변식: check-deps.sh (클라이언트 헤더 차단) · check-globals.sh (가변 전역 변수 0) · check-vendor.sh (proven 원본 보존)</text>
+  <text x="460" y="53" text-anchor="middle" font-size="9.2" fill="#b91c1c">라이브러리 liblowend.a (41개 소스 + vendor/proven 3개) · 외부 Z3 / Python / POSIX 도구 의존 없음</text>
+
+  <!-- Layer 0 -->
+  <text x="26" y="96" font-size="9.5" font-weight="700" fill="#64748b">L0 CLI</text>
+  <g filter="url(#sh)"><rect x="108" y="74" width="210" height="40" rx="7" fill="#f1f5f9" stroke="#334155" stroke-width="1.4"/><text x="213.0" y="90.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">lowend_main.c</text><text x="213.0" y="102.8" text-anchor="middle" font-size="8.8" fill="#475569">check · fmt · opt · run · asm · build</text></g>
+  <g filter="url(#sh)"><rect x="348" y="74" width="170" height="40" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="433.0" y="90.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">o_tool · o_host · o_import</text><text x="433.0" y="102.8" text-anchor="middle" font-size="8.8" fill="#475569">GNU/LLVM 도구 탐색·실행</text></g>
+  <g filter="url(#sh)"><rect x="548" y="74" width="170" height="40" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/><text x="633.0" y="90.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">g_entry.{h,c}</text><text x="633.0" y="102.8" text-anchor="middle" font-size="8.8" fill="#475569">__lw_entry 브리지 생성</text></g>
+  <g filter="url(#sh)"><rect x="748" y="74" width="150" height="40" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="823.0" y="90.8" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">include/lowend.h</text><text x="823.0" y="102.8" text-anchor="middle" font-size="8.8" fill="#475569">유일한 공개 헤더</text></g>
+
+  <!-- Layer 1: x86-64 backend -->
+  <text x="26" y="156" font-size="9.5" font-weight="700" fill="#0369a1">L1 타겟</text>
+  <g filter="url(#sh)"><rect x="108" y="134" width="160" height="44" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="188.0" y="152.5" text-anchor="middle" font-size="10.3" font-weight="700" fill="#0c4a6e">l_asm.{h,c}</text><text x="188.0" y="165.7" text-anchor="middle" font-size="8.7" fill="#475569">컴파일 드라이버·어셈블리</text></g>
+  <g filter="url(#sh)"><rect x="288" y="134" width="150" height="44" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="363.0" y="152.5" text-anchor="middle" font-size="10.3" font-weight="700" fill="#0c4a6e">l_x64_frame.{h,c}</text><text x="363.0" y="165.7" text-anchor="middle" font-size="8.7" fill="#475569">프레임·CFI·프로브</text></g>
+  <g filter="url(#sh)"><rect x="458" y="134" width="210" height="44" rx="7" fill="#bae6fd" stroke="#0369a1" stroke-width="1.4"/><text x="563.0" y="152.5" text-anchor="middle" font-size="10.3" font-weight="700" fill="#0c4a6e">l_x64.{h,c}</text><text x="563.0" y="165.7" text-anchor="middle" font-size="8.7" fill="#475569">하강 · 규약의 표 · preserve_none</text></g>
+  <g filter="url(#sh)"><rect x="688" y="134" width="210" height="44" rx="7" fill="#bae6fd" stroke="#0369a1" stroke-width="1.4"/><text x="793.0" y="152.5" text-anchor="middle" font-size="10.3" font-weight="700" fill="#0c4a6e">t_x64.{h,c} + t_x64_ops.inc</text><text x="793.0" y="165.7" text-anchor="middle" font-size="8.7" fill="#475569">x86-64 테이블 (127행) · AT&amp;T</text></g>
+
+  <!-- Layer 2: M-IR target independent -->
+  <text x="26" y="218" font-size="9.5" font-weight="700" fill="#15803d">L2 M-IR</text>
+  <g filter="url(#sh)"><rect x="108" y="196" width="154" height="44" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="185.0" y="214.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">m_scan.c / m_alloc.{h,c}</text><text x="185.0" y="227.7" text-anchor="middle" font-size="8.6" fill="#475569">선형 스캔 / 전량 스필</text></g>
+  <g filter="url(#sh)"><rect x="280" y="196" width="136" height="44" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="348.0" y="214.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">m_moves.{h,c}</text><text x="348.0" y="227.7" text-anchor="middle" font-size="8.6" fill="#475569">평행 이동 · xchg/park</text></g>
+  <g filter="url(#sh)"><rect x="434" y="196" width="146" height="44" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="507.0" y="214.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#92400e">m_check.{h,c}</text><text x="507.0" y="227.7" text-anchor="middle" font-size="8.6" fill="#475569">배정 검증기 (추상 해석)</text></g>
+  <g filter="url(#sh)"><rect x="598" y="196" width="132" height="44" rx="7" fill="#ecfeff" stroke="#0891b2" stroke-width="1.4"/><text x="664.0" y="214.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#155e75">m_live.{h,c}</text><text x="664.0" y="227.7" text-anchor="middle" font-size="8.6" fill="#475569">RPO 수명 · 고정점</text></g>
+  <g filter="url(#sh)"><rect x="748" y="196" width="150" height="44" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="823.0" y="214.5" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">m_ir/print/verify</text><text x="823.0" y="227.7" text-anchor="middle" font-size="8.6" fill="#475569">타겟 독립 기계어 IR</text></g>
+
+  <!-- Layer 3: G-IR -->
+  <text x="26" y="276" font-size="9.5" font-weight="700" fill="#1d4ed8">L3 G-IR</text>
+  <g filter="url(#sh)"><rect x="108" y="256" width="178" height="42" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="197.0" y="273.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#4c1d95">g_pass.{h,c}</text><text x="197.0" y="286.2" text-anchor="middle" font-size="8.6" fill="#475569">고정점 패스 (상한 16)</text></g>
+  <g filter="url(#sh)"><rect x="304" y="256" width="146" height="42" rx="7" fill="#f0fdf4" stroke="#15803d" stroke-width="1.4"/><text x="377.0" y="273.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">g_run.{h,c}</text><text x="377.0" y="286.2" text-anchor="middle" font-size="8.6" fill="#475569">참조 인터프리터</text></g>
+  <g filter="url(#sh)"><rect x="468" y="256" width="142" height="42" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="539.0" y="273.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#92400e">g_verify.c</text><text x="539.0" y="286.2" text-anchor="middle" font-size="8.6" fill="#475569">G-IR 검증 (41규칙)</text></g>
+  <g filter="url(#sh)"><rect x="628" y="256" width="270" height="42" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="763.0" y="273.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e3a8a">g_ir/build/ops/text/print/parse</text><text x="763.0" y="286.2" text-anchor="middle" font-size="8.6" fill="#475569">RVSDG · g_ops.inc (81종)</text></g>
+
+  <!-- Layer 4: Base -->
+  <text x="26" y="324" font-size="9.5" font-weight="700" fill="#475569">L4 기반</text>
+  <g filter="url(#sh)"><rect x="108" y="308" width="440" height="26" rx="5" fill="#e2e8f0" stroke="#475569" stroke-width="1.4"/><text x="328.0" y="325.0" text-anchor="middle" font-size="9.6" font-weight="700" fill="#0f172a">g_base.{h,c}  (아레나 · 32비트 안전 벡터 · 오류 · 싱크)</text></g>
+  <g filter="url(#sh)"><rect x="568" y="308" width="330" height="26" rx="5" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 2"/><text x="733.0" y="325.0" text-anchor="middle" font-size="9.6" font-weight="700" fill="#0f172a">vendor/proven  (arena · heap · sys_mem, 무수정)</text></g>
+
+  <!-- Dependency arrows (top -> down) -->
+  <line x1="188" y1="114" x2="188" y2="132" stroke="#334155" stroke-width="1.2" marker-end="url(#arr)"/>
+  <line x1="250" y1="114" x2="390" y2="114" stroke="#64748b" stroke-width="1.0" stroke-dasharray="2 2"/>
+  <line x1="188" y1="178" x2="188" y2="194" stroke="#0284c7" stroke-width="1.2" marker-end="url(#arr-blue)"/>
+  <line x1="363" y1="178" x2="348" y2="194" stroke="#0284c7" stroke-width="1.2" marker-end="url(#arr-blue)"/>
+  <line x1="563" y1="178" x2="795" y2="194" stroke="#0284c7" stroke-width="1.2" marker-end="url(#arr-blue)"/>
+  <line x1="793" y1="178" x2="823" y2="194" stroke="#0284c7" stroke-width="1.2" marker-end="url(#arr-blue)"/>
+  <line x1="262" y1="218" x2="278" y2="218" stroke="#16a34a" stroke-width="1.2" marker-end="url(#arr-teal)"/>
+  <line x1="416" y1="218" x2="432" y2="218" stroke="#16a34a" stroke-width="1.2" marker-end="url(#arr-teal)"/>
+  <line x1="563" y1="178" x2="563" y2="254" stroke="#1d4ed8" stroke-width="1.0" stroke-dasharray="3 3" marker-end="url(#arr-blue)"/>
+  <line x1="197" y1="298" x2="197" y2="306" stroke="#475569" stroke-width="1.1" marker-end="url(#arr)"/>
+  <line x1="760" y1="298" x2="760" y2="306" stroke="#475569" stroke-width="1.1" marker-end="url(#arr)"/>
+  <line x1="548" y1="321" x2="566" y2="321" stroke="#475569" stroke-width="1.1" marker-end="url(#arr)"/>
+</svg>
+      <figcaption>도해 2. 모듈 계층 DAG 및 의존성·가변 전역 변수·벤더 원본 격리 불변식.</figcaption>
+    </figure>
+
+    <h3>실시간 모듈 인벤토리 (총 96개 파일, 32,053줄)</h3>
+    <table class="ultra">
+      <thead><tr><th style="width:23%">파일 경로</th><th style="width:15%">계층</th><th style="width:8%;text-align:right">줄 수</th><th>핵심 역할</th></tr></thead>
+      <tbody>
+        <tr><td><code>include/lowend.h</code></td><td><span class='badge'>공개 API</span></td><td class='num'>77</td><td>외부 클라이언트가 유일하게 포함하는 공개 헤더: <code>.gir</code> 글을 받아 검사 · 최적화 · 어셈블리 글을 돌려준다</td></tr><tr><td><code>src/api.c</code></td><td><span class='badge'>공개 API</span></td><td class='num'>252</td><td>공개 함수의 몸: 읽기 · 검증 · 최적화 · 컴파일을 잇고 상태와 까닭을 돌려준다</td></tr><tr><td><code>src/api.h</code></td><td><span class='badge'>공개 API</span></td><td class='num'>29</td><td>공개 함수와 명령줄 도구가 함께 쓰는 단계들</td></tr><tr><td><code>src/g_base.c</code></td><td><span class='badge'>기반 계층</span></td><td class='num'>210</td><td>32비트 인덱스 안전 벡터·proven 아레나 래퍼</td></tr><tr><td><code>src/g_base.h</code></td><td><span class='badge'>기반 계층</span></td><td class='num'>104</td><td>아레나·동적 벡터·오류 코드·출력 싱크 인터페이스</td></tr><tr><td><code>src/g_build.c</code></td><td><span class='badge'>G-IR 코어</span></td><td class='num'>392</td><td>영역/노드 생성 빌더 API</td></tr><tr><td><code>src/g_entry.c</code></td><td><span class='badge'>실행 엔트리</span></td><td class='num'>155</td><td>명령행 인자→<code>export __lw_entry</code> 래퍼 생성</td></tr><tr><td><code>src/g_entry.h</code></td><td><span class='badge'>실행 엔트리</span></td><td class='num'>35</td><td>C <code>main</code>→G-IR 함수 브리지 헤더</td></tr><tr><td><code>src/g_ir.c</code></td><td><span class='badge'>G-IR 코어</span></td><td class='num'>317</td><td>모듈·함수·타입·구조체·트랩 저장소 관리</td></tr><tr><td><code>src/g_ir.h</code></td><td><span class='badge'>G-IR 코어</span></td><td class='num'>478</td><td>G-IR 데이터 구조·빌더·텍스트·검증 규칙(G_VRULES)</td></tr><tr><td><code>src/g_ops.c</code></td><td><span class='badge'>G-IR 코어</span></td><td class='num'>191</td><td>연산 테이블 메타데이터 조회 함수</td></tr><tr><td><code>src/g_ops.h</code></td><td><span class='badge'>G-IR 코어</span></td><td class='num'>171</td><td>연산 종류·시그니처·부수효과 플래그 열거형</td></tr><tr><td><code>src/g_ops.inc</code></td><td><span class='badge'>G-IR 코어</span></td><td class='num'>271</td><td>G-IR 연산 단일 진실원 테이블(의미·플래그·텍스트 문법)</td></tr><tr><td><code>src/g_parse.c</code></td><td><span class='badge'>G-IR 입출력</span></td><td class='num'>2,013</td><td>구문·선언·본문 3단계 <code>.gir</code> 파서</td></tr><tr><td><code>src/g_pass.c</code></td><td><span class='badge'>최적화 파이프라인</span></td><td class='num'>241</td><td>고정점 반복 루프 및 매 변경 후 <code>g_verify</code> 강제</td></tr><tr><td><code>src/g_pass.h</code></td><td><span class='badge'>최적화 파이프라인</span></td><td class='num'>97</td><td>불변 패스 테이블·고정점 옵션·통계 인터페이스</td></tr><tr><td><code>src/g_pass_aegraph.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>1,283</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_pass_checks.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>268</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_pass_div.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>168</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_pass_inline.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>396</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_pass_mem.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>1,613</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_pass_merge.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>133</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_pass_short.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>370</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_pass_skip.c</code></td><td><span class='badge'>최적화 패스</span></td><td class='num'>729</td><td>등록형 G-IR 최적화 패스 구현</td></tr><tr><td><code>src/g_print.c</code></td><td><span class='badge'>G-IR 입출력</span></td><td class='num'>520</td><td>결정적 정본 <code>.gir</code> 프린터</td></tr><tr><td><code>src/g_run.c</code></td><td><span class='badge'>참조 인터프리터</span></td><td class='num'>1,313</td><td>정수·부동·원자·객체 기반 메모리·트랩 참조 실행기</td></tr><tr><td><code>src/g_run.h</code></td><td><span class='badge'>참조 인터프리터</span></td><td class='num'>181</td><td>G-IR 의미론 실행 오라클 인터페이스</td></tr><tr><td><code>src/g_text.c</code></td><td><span class='badge'>G-IR 입출력</span></td><td class='num'>388</td><td>정수·부동·문자열·식별자 직렬화/역직렬화</td></tr><tr><td><code>src/g_text.h</code></td><td><span class='badge'>G-IR 입출력</span></td><td class='num'>53</td><td>정본 <code>.gir</code> 어휘/표기 규칙 공통 정의</td></tr><tr><td><code>src/g_verify.c</code></td><td><span class='badge'>G-IR 검증</span></td><td class='num'>1,366</td><td>선형성·지배·타입·구조체·트랩 정적 검증기</td></tr><tr><td><code>src/l_a64.c</code></td><td><span class='badge'>aarch64</span></td><td class='num'>2,338</td><td>정수·i128·부동·레인·메모리·트랩·부름의 명령 선택과 원자, 여러 일을 한 번에 하는 명령 고르기(상수·주소·곱하고 더하기·플래그), AAPCS64(C와 주고받는 구조체)</td></tr><tr><td><code>src/l_a64.h</code></td><td><span class='badge'>aarch64</span></td><td class='num'>27</td><td>aarch64 하강의 뜻과 인터페이스</td></tr><tr><td><code>src/l_a64_frame.c</code></td><td><span class='badge'>aarch64</span></td><td class='num'>251</td><td>슬롯 정렬·레지스터 저장·닿지 않는 주소·4KiB 프로브·CFI</td></tr><tr><td><code>src/l_a64_frame.h</code></td><td><span class='badge'>aarch64</span></td><td class='num'>34</td><td>aarch64 스택 프레임 인터페이스</td></tr><tr><td><code>src/l_asm.c</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>517</td><td>GNU <code>as</code>/<code>llvm-mc</code> 호환 어셈블리(ELF와 COFF)·CFI·트랩 레코드 방출</td></tr><tr><td><code>src/l_asm.h</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>79</td><td>전체 컴파일 파이프라인(<code>lower→verify→scan→check→frame→layout→asm</code>)과 대상의 표 <code>l_backend</code></td></tr><tr><td><code>src/l_common.c</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>498</td><td>영역 평탄화·이음 블록·트랩 레코드·안 쓰는 함수·<code>preserve_none</code> 전파</td></tr><tr><td><code>src/l_common.h</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>86</td><td>하강 출력(<code>l_out</code>, <code>pn[]</code>)·거부 사유·플래그·틀의 결과: 대상과 무관</td></tr><tr><td><code>src/l_ctx.h</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>240</td><td>하강 문맥 <code>l_ctx</code>와 대상이 채우는 표 <code>l_lowering</code></td></tr><tr><td><code>src/l_layout.c</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>239</td><td>빈 블록 건너뛰기·루프 회전을 포함한 블록 순서·조건 분기 뒤집기</td></tr><tr><td><code>src/l_layout.h</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>34</td><td>블록 배치 결과(<code>l_layout</code>) 인터페이스</td></tr><tr><td><code>src/l_x64.c</code></td><td><span class='badge'>x86-64 코드생성</span></td><td class='num'>3,331</td><td>명령 선택·SysV ABI 격자·규약의 표(System V, 윈도우)</td></tr><tr><td><code>src/l_x64.h</code></td><td><span class='badge'>x86-64 코드생성</span></td><td class='num'>55</td><td>x86-64 하강의 뜻과 인터페이스</td></tr><tr><td><code>src/l_x64_frame.c</code></td><td><span class='badge'>x86-64 코드생성</span></td><td class='num'>324</td><td>슬롯 정렬·클로버 저장·프롤로그/에필로그·4KiB 프로브, 윈도우의 풀기 정보(<code>.seh_*</code>)</td></tr><tr><td><code>src/l_x64_frame.h</code></td><td><span class='badge'>x86-64 코드생성</span></td><td class='num'>41</td><td>스택 프레임 배치 결과 구조 인터페이스</td></tr><tr><td><code>src/lowend_main.c</code></td><td><span class='badge'>CLI 도구</span></td><td class='num'>752</td><td><code>lowend check · fmt · opt · run · asm · build</code> 진입점</td></tr><tr><td><code>src/m_alloc.c</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>278</td><td>검증 기준선용 전량 스필(spill-everything) 배정기</td></tr><tr><td><code>src/m_alloc.h</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>50</td><td>배정기 공통 출력 구조(<code>spill-all</code> / <code>linear-scan</code>)</td></tr><tr><td><code>src/m_check.c</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>645</td><td>평탄 격자 전방향 추상 해석 기반 배정 검증기</td></tr><tr><td><code>src/m_check.h</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>57</td><td>배정기 독립 검증기 규칙(M_CRULES) 및 인터페이스</td></tr><tr><td><code>src/m_ir.c</code></td><td><span class='badge'>M-IR 코어</span></td><td class='num'>149</td><td>블록·명령·가상 레지스터·메모리 참조·슬롯 빌더</td></tr><tr><td><code>src/m_ir.h</code></td><td><span class='badge'>M-IR 코어</span></td><td class='num'>374</td><td>타겟 독립 기계어 IR·피연산자 제약·검증 규칙(M_VRULES)</td></tr><tr><td><code>src/m_live.c</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>405</td><td>후방향 데이터플로 고정점 및 구멍 포함 구간 구축</td></tr><tr><td><code>src/m_live.h</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>68</td><td>RPO 4-위치 타임라인 및 생존 구간 인터페이스</td></tr><tr><td><code>src/m_moves.c</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>163</td><td>함수형 그래프 위상 정렬 + <code>xchg</code>/<code>park</code> 사이클 분해</td></tr><tr><td><code>src/m_moves.h</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>49</td><td>평행 이동/사이클 해소 인터페이스</td></tr><tr><td><code>src/m_print.c</code></td><td><span class='badge'>M-IR 코어</span></td><td class='num'>235</td><td>사람/골든 파일용 M-IR 텍스트 출력기</td></tr><tr><td><code>src/m_scan.c</code></td><td><span class='badge'>레지스터 배정</span></td><td class='num'>1,177</td><td>가중치·힌트·상수 재계산·온디맨드 스크래치 선형 스캔 배정기(정책 헬퍼 분리)</td></tr><tr><td><code>src/m_verify.c</code></td><td><span class='badge'>M-IR 검증</span></td><td class='num'>657</td><td>SSA·지배·플래그 수명·제약·물리 레지스터 검증기</td></tr><tr><td><code>src/o_host.c</code></td><td><span class='badge'>외부 도구 드라이버</span></td><td class='num'>346</td><td>POSIX(<code>posix_spawn</code>)와 윈도우(UTF-16, <code>CreateProcess</code>)의 몸</td></tr><tr><td><code>src/o_host.h</code></td><td><span class='badge'>외부 도구 드라이버</span></td><td class='num'>56</td><td>도구가 도는 운영체제에 매인 것의 인터페이스: 파일 이름·명령줄·프로세스</td></tr><tr><td><code>src/o_import.c</code></td><td><span class='badge'>외부 도구 드라이버</span></td><td class='num'>275</td><td>import library의 COFF 조각을 직접 만든다: 어셈블러와 링커 말고는 필요 없다</td></tr><tr><td><code>src/o_import.h</code></td><td><span class='badge'>외부 도구 드라이버</span></td><td class='num'>35</td><td>윈도우 프로그램이 C 라이브러리(UCRT, <code>msvcrt.dll</code>)를 찾는 import library 인터페이스</td></tr><tr><td><code>src/o_tool.c</code></td><td><span class='badge'>외부 도구 드라이버</span></td><td class='num'>543</td><td>GNU/LLVM 도구 자동 판별·프로세스 실행</td></tr><tr><td><code>src/o_tool.h</code></td><td><span class='badge'>외부 도구 드라이버</span></td><td class='num'>106</td><td>어셈블러/링커 탐색 및 실행 인터페이스</td></tr><tr><td><code>src/t_a64.c</code></td><td><span class='badge'>aarch64</span></td><td class='num'>600</td><td>명령 표의 꼴과 어셈블리 글</td></tr><tr><td><code>src/t_a64.h</code></td><td><span class='badge'>aarch64</span></td><td class='num'>55</td><td>레지스터·조건 부호·즉값의 규칙</td></tr><tr><td><code>src/t_a64_ops.inc</code></td><td><span class='badge'>aarch64</span></td><td class='num'>213</td><td>aarch64 명령 표(정수·메모리·분기·부동·128비트 레인·원자)</td></tr><tr><td><code>src/t_text.c</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>29</td><td>두 어셈블러가 똑같이 읽는 기호 이름만 받고 따옴표를 붙임</td></tr><tr><td><code>src/t_text.h</code></td><td><span class='badge'>하강 공통</span></td><td class='num'>22</td><td>기호 이름과 이름표의 글: 두 대상이 함께 씀</td></tr><tr><td><code>src/t_x64.c</code></td><td><span class='badge'>타겟 x86-64</span></td><td class='num'>495</td><td>AT&amp;T 출력·SysV/preserve_none 클로버 집합·타겟 기술</td></tr><tr><td><code>src/t_x64.h</code></td><td><span class='badge'>타겟 x86-64</span></td><td class='num'>57</td><td>레지스터·조건 코드·명령 열거형·심볼 검증</td></tr><tr><td><code>src/t_x64_ops.inc</code></td><td><span class='badge'>타겟 x86-64</span></td><td class='num'>168</td><td>x86-64 명령 테이블 단일 진실원(<code>T_OP</code>)</td></tr><tr><td><code>src/rt/args.gir</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>222</td><td>윈도우의 명령줄을 UTF-8 인자로 나누는 <code>__lw_args</code>, G-IR로 씀</td></tr><tr><td><code>src/rt/atexit_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>12</td><td>UCRT로 지은 C가 시작 코드에 바라는 것(<code>atexit</code>)</td></tr><tr><td><code>src/rt/floor_aarch64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>49</td><td>같은 것의 aarch64판: 커널을 부르는 <code>__lw_syscall</code>, 쓰기와 끝내기</td></tr><tr><td><code>src/rt/floor_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>62</td><td>같은 프로그램에서 우리 코드가 쓰는 쓰기와 끝내기, <code>kernel32.dll</code>로</td></tr><tr><td><code>src/rt/floor_x86-64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>49</td><td>커널을 부르는 <code>__lw_syscall</code>과, libc가 없을 때 우리 코드가 쓰는 쓰기와 끝내기</td></tr><tr><td><code>src/rt/main.gir</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>870</td><td><code>@F</code>의 인자를 읽고 답을 찍는 <code>main</code>, G-IR로 씀</td></tr><tr><td><code>src/rt/main_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>7</td><td>gcc가 지은 C <code>main</code>이 부르는 빈 <code>__main</code></td></tr><tr><td><code>src/rt/memcpy_aarch64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>79</td><td>같은 것의 aarch64판: <code>memcpy</code></td></tr><tr><td><code>src/rt/memcpy_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>92</td><td>같은 프로그램의 <code>memcpy</code>(윈도우의 호출 규약)</td></tr><tr><td><code>src/rt/memcpy_x86-64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>95</td><td>libc 없는 프로그램의 <code>memcpy</code></td></tr><tr><td><code>src/rt/memset_aarch64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>54</td><td>같은 것의 aarch64판: <code>memset</code></td></tr><tr><td><code>src/rt/memset_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>65</td><td>같은 프로그램의 <code>memset</code>(윈도우의 호출 규약)</td></tr><tr><td><code>src/rt/memset_x86-64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>67</td><td>libc 없는 프로그램의 <code>memset</code></td></tr><tr><td><code>src/rt/start-msvcrt_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>27</td><td>옛 C 라이브러리를 고른 프로그램의 시작 코드(<code>--libc msvcrt.dll</code>)</td></tr><tr><td><code>src/rt/start-none_aarch64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>17</td><td>같은 것의 aarch64판: 시작 코드</td></tr><tr><td><code>src/rt/start-none_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>42</td><td>C 라이브러리 없는 윈도우 프로그램의 시작 코드: 명령줄을 받아 <code>main</code>에 준다</td></tr><tr><td><code>src/rt/start-none_x86-64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>17</td><td>libc 없는 프로그램의 시작 코드(<code>--libc none</code>)</td></tr><tr><td><code>src/rt/start_aarch64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>20</td><td><code>build</code>가 넣는 시작 코드(aarch64)</td></tr><tr><td><code>src/rt/start_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>28</td><td><code>build</code>가 넣는 시작 코드(x86-64 윈도우, UCRT)</td></tr><tr><td><code>src/rt/start_x86-64.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>21</td><td><code>build</code>가 넣는 시작 코드(x86-64)</td></tr><tr><td><code>src/rt/stdio_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>116</td><td><code>printf</code>와 <code>scanf</code> 무리: UCRT의 <code>__stdio_common_v*</code>로 잇는다</td></tr><tr><td><code>src/rt/trap.gir</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>58</td><td>트랩의 글과 종료값(<code>__lw_trap</code>), G-IR로 씀</td></tr><tr><td><code>src/rt/write_x86-64-windows.s</code></td><td><span class='badge'>실행 파일의 바닥</span></td><td class='num'>17</td><td>윈도우에서 <code>write</code>를 C 라이브러리의 <code>_write</code>로 잇는다</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 3장 -->
+  <section id="s3" class="page-break">
+    <h2><span class="sec-no">03</span>G-IR: 계층적 영역 그래프(RVSDG)와 수학적 의미론</h2>
+    <p>G-IR은 임의의 비정형 CFG 대신 <strong>RVSDG</strong>(Regionalized Value State Dependence Graph) 계열의 계층적 영역(<code>func</code>, <code>block</code>, <code>if</code>, <code>switch</code>, <code>loop</code>)을 사용합니다. 제어 흐름이 구조화되어 있으므로 복잡한 φ-노드 배치나 기약 불가능 루프 문제가 원천적으로 사라지며, 부수효과는 명시적인 <strong>상태 토큰</strong>(<code>$s</code>)의 데이터 의존성으로 표현합니다.</p>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 330" width="100%" role="img" aria-label="G-IR RVSDG 영역 트리 및 선형 상태 토큰">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="318" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+
+  <!-- Outer func region -->
+  <rect x="22" y="20" width="540" height="290" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.6"/>
+  <text x="38" y="42" font-size="11.2" font-weight="700" fill="#1e3a8a">func @sum_checked(%p: ptr, %n: i64, $s0) → (i64, st)</text>
+
+  <!-- Loop region -->
+  <rect x="40" y="56" width="504" height="214" rx="9" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+  <text x="56" y="76" font-size="10.4" font-weight="700" fill="#0c4a6e">loop (%i = 0, %acc = 0, $sl = $s0)   ← 진입 파라미터(φ-노드 불필요)</text>
+
+  <!-- Pure DAG inside loop -->
+  <rect x="56" y="90" width="188" height="122" rx="7" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="150" y="108" text-anchor="middle" font-size="9.6" font-weight="700" fill="#15803d">순수 연산 DAG (자유 이동·GVN 가능)</text>
+  <g filter="url(#sh)"><rect x="70" y="118" width="160" height="32" rx="5" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="150.0" y="138.0" text-anchor="middle" font-size="9.2" font-weight="700" fill="#14532d">%done = icmp.uge %i, %n</text></g>
+  <g filter="url(#sh)"><rect x="70" y="160" width="160" height="32" rx="5" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="150.0" y="180.0" text-anchor="middle" font-size="9.2" font-weight="700" fill="#14532d">%addr = ptradd %p, %i*8</text></g>
+
+  <!-- Linear State Token chain -->
+  <rect x="262" y="90" width="266" height="162" rx="7" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/>
+  <text x="395" y="108" text-anchor="middle" font-size="9.6" font-weight="700" fill="#92400e">선형 상태 토큰 사슬 (순서 고정 · 복제/소실 금지)</text>
+
+  <!-- if inside loop -->
+  <rect x="278" y="118" width="234" height="58" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+  <text x="395" y="133" text-anchor="middle" font-size="9.2" font-weight="700" fill="#92400e">if %done { exit 1, %acc, $sl } else { yield }</text>
+  <rect x="292" y="142" width="96" height="24" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="0.9"/>
+  <text x="340" y="158" text-anchor="middle" font-size="8.7" fill="#78350f">then → exit 1</text>
+  <rect x="404" y="142" width="94" height="24" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="0.9"/>
+  <text x="451" y="158" text-anchor="middle" font-size="8.7" fill="#78350f">else → yield</text>
+
+  <g filter="url(#sh)"><rect x="276" y="186" width="102" height="50" rx="5" fill="#fee2e2" stroke="#dc2626" stroke-width="1.4"/><text x="327.0" y="201.0" text-anchor="middle" font-size="9.3" font-weight="700" fill="#991b1b">trapif %oob</text><text x="327.0" y="214.0" text-anchor="middle" font-size="8.1" fill="#475569">state 필수</text><text x="327.0" y="226.0" text-anchor="middle" font-size="8.1" fill="#475569">$s1 ← $sl</text></g>
+  <g filter="url(#sh)"><rect x="412" y="186" width="102" height="50" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="463.0" y="201.0" text-anchor="middle" font-size="9.3" font-weight="700" fill="#92400e">load %addr</text><text x="463.0" y="214.0" text-anchor="middle" font-size="8.1" fill="#475569">align=8</text><text x="463.0" y="226.0" text-anchor="middle" font-size="8.1" fill="#475569">$s2 ← $s1</text></g>
+
+  <line x1="378" y1="211" x2="410" y2="211" stroke="#b45309" stroke-width="1.6" marker-end="url(#arr-amber)"/>
+  <text x="395" y="203" text-anchor="middle" font-size="8.4" font-weight="700" fill="#b45309">$s1</text>
+
+  <!-- Loop back edge -->
+  <text x="292" y="246" text-anchor="middle" font-size="9.0" font-weight="700" fill="#0369a1">next %i+1, %acc+%v, $s2</text>
+  <path d="M 190 242 C 130 264, 70 250, 70 218" fill="none" stroke="#0284c7" stroke-width="1.4" marker-end="url(#arr-blue)"/>
+  <line x1="230" y1="134" x2="276" y2="134" stroke="#16a34a" stroke-width="1.3" marker-end="url(#arr-teal)"/>
+  <line x1="230" y1="176" x2="276" y2="196" stroke="#16a34a" stroke-width="1.1" stroke-dasharray="3 2" marker-end="url(#arr-teal)"/>
+  <text x="292" y="294" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e3a8a">return %res, $sr   ← 외부 토큰 $sr은 단 한 번 소비</text>
+
+  <!-- Right side: Tree Dominance diagram -->
+  <rect x="582" y="20" width="316" height="290" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3"/>
+  <text x="740" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">구문 지배 트리 (rgn(d) ⪯ rgn(u))</text>
+  <text x="740" y="58" text-anchor="middle" font-size="8.9" fill="#64748b">지배자 트리 계산(Cooper et al.) 없이 영역 조상만으로 검사</text>
+
+  <g filter="url(#sh)"><rect x="682" y="74" width="116" height="36" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="740.0" y="96.0" text-anchor="middle" font-size="10" font-weight="700" fill="#1e3a8a">func (depth 0)</text></g>
+  <g filter="url(#sh)"><rect x="682" y="134" width="116" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="740.0" y="156.0" text-anchor="middle" font-size="10" font-weight="700" fill="#0c4a6e">loop (depth 1)</text></g>
+  <g filter="url(#sh)"><rect x="602" y="198" width="122" height="36" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="663.0" y="220.0" text-anchor="middle" font-size="9.8" font-weight="700" fill="#92400e">if-then (d=2)</text></g>
+  <g filter="url(#sh)"><rect x="756" y="198" width="122" height="36" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="817.0" y="220.0" text-anchor="middle" font-size="9.8" font-weight="700" fill="#92400e">if-else (d=2)</text></g>
+
+  <line x1="740" y1="110" x2="740" y2="132" stroke="#334155" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="716" y1="170" x2="665" y2="196" stroke="#334155" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="764" y1="170" x2="815" y2="196" stroke="#334155" stroke-width="1.4" marker-end="url(#arr)"/>
+
+  <!-- Forbidden cross-branch edge -->
+  <path d="M 692 234 C 720 258, 760 258, 788 234" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-red)"/>
+  <text x="740" y="264" text-anchor="middle" font-size="9.0" font-weight="700" fill="#dc2626">금지: 형제 영역 간 참조 (DOM 위반)</text>
+
+  <rect x="600" y="274" width="280" height="26" rx="5" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="740" y="291" text-anchor="middle" font-size="8.8" fill="#334155">선형 규칙: 각 경로에서 사용 ≤1 (LINEAR), 미사용 금지 (DROP)</text>
+</svg>
+      <figcaption>도해 3. G-IR RVSDG 영역 트리, 순수 연산 DAG와 선형 상태 토큰 사슬의 분리, 구문 지배 규칙.</figcaption>
+    </figure>
+
+    <div class="two-col">
+      <div class="math-box">
+        <div class="mt">수학적 이론 ① · 구문 지배 &amp; 선형 논리 상태 모나드</div>
+        <p>값의 정의 <code>d</code>가 사용 <code>u</code>에 가시적이려면 <code>d</code>가 속한 영역이 영역 트리에서 <code>u</code>의 영역의 조상이어야 합니다.</p>
+        <div class="eq">valid(d, u) ⟺ rgn(d) ⪯<sub>tree</sub> rgn(u) ∧ (rgn(d)=rgn(u) ⇒ d ≺ u)</div>
+        <p>상태 토큰 <code>st</code>는 선형 논리(Linear Logic, Girard)의 자원 타입으로, 복사(Weakening/Contraction)와 망각이 금지됩니다. 이는 <code>g_verify.c</code>의 <code>LINEAR</code>(경로당 최대 1회 사용) 및 <code>DROP</code>(영역 이탈 전 소비 필수) 규칙으로 구현되어 메모리 쓰기 순서와 정밀 트랩(precise trap)을 보존합니다.</p>
+      </div>
+      <div class="math-box">
+        <div class="mt">수학적 이론 ② · 유한 환 ℤ/2<sup>w</sup>ℤ &amp; IEEE-754 의미론</div>
+        <p>정수 타입 <code>i1..i128</code>의 기본 산술은 모듈러 환 <strong>ℤ/2<sup>w</sup>ℤ</strong>에서 정의되어 래핑됩니다. 오버플로 연산(<code>addo/subo/mulo</code>)은 래핑된 값과 정확한 수학적 결과의 범위 이탈 술어를 쌍으로 반환합니다.</p>
+        <div class="eq">trap<sub>div.s</sub>(x,y) ⟺ (y = 0) ∨ (x = −2<sup>w−1</sup> ∧ y = −1)</div>
+        <p>부동소수점(<code>f32</code>, <code>f64</code>)은 IEEE-754 round-to-nearest ties-to-even이며 융합 곱셈-덧셈(FMA)을 허용하지 않습니다. <code>fcvt.s/u</code>는 NaN·±∞·범위 이탈 시 트랩하며, <code>.nt</code> 형태는 해당 술어가 거짓임을 증명할 때만 순수(<code>PURE</code>) 연산으로 승격됩니다.</p>
+        <p>128비트 레인(<code>v16xi8</code>부터 <code>v2xf64</code>까지 여섯 타입)은 같은 환 여럿의 곱입니다. 칸마다 한 칸짜리 연산과 같은 뜻이고 올림은 옆 칸으로 넘어가지 않습니다. 앞단이 적은 레인만 SSE2 레지스터로 내립니다.</p>
+      </div>
+    </div>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 278" width="100%" role="img" aria-label="G-IR 연산 부수효과 및 범주 분포">
+  <rect x="6" y="6" width="908" height="266" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="24" y="29" font-size="11" font-weight="700" fill="#0f172a">src/g_ops.inc 실시간 집계: 총 81개 연산 (중복 플래그 포함)</text>
+  <text x="196" y="62" text-anchor="end" font-size="10.0" font-weight="600" fill="#1e293b">PURE (순수·자유이동)</text><rect x="208" y="49" width="430" height="19" rx="4" fill="#e2e8f0"/><rect x="208" y="49" width="430.0" height="19" rx="4" fill="#16a34a"/><text x="647.0" y="62.5" font-size="9.6" font-weight="700" fill="#0f172a">52개 (64%)</text><text x="196" y="93" text-anchor="end" font-size="10.0" font-weight="600" fill="#1e293b">STATE (상태 토큰)</text><rect x="208" y="80" width="430" height="19" rx="4" fill="#e2e8f0"/><rect x="208" y="80" width="173.7" height="19" rx="4" fill="#d97706"/><text x="390.7" y="93.5" font-size="9.6" font-weight="700" fill="#0f172a">21개 (26%)</text><text x="196" y="124" text-anchor="end" font-size="10.0" font-weight="600" fill="#1e293b">MEM (메모리·원자)</text><rect x="208" y="111" width="430" height="19" rx="4" fill="#e2e8f0"/><rect x="208" y="111" width="107.5" height="19" rx="4" fill="#0284c7"/><text x="324.5" y="124.5" font-size="9.6" font-weight="700" fill="#0f172a">13개 (16%)</text><text x="196" y="155" text-anchor="end" font-size="10.0" font-weight="600" fill="#1e293b">TRAPS (트랩 가능)</text><rect x="208" y="142" width="430" height="19" rx="4" fill="#e2e8f0"/><rect x="208" y="142" width="91.0" height="19" rx="4" fill="#dc2626"/><text x="308.0" y="155.5" font-size="9.6" font-weight="700" fill="#0f172a">11개 (14%)</text><text x="196" y="186" text-anchor="end" font-size="10.0" font-weight="600" fill="#1e293b">NT (.nt 증명 가능)</text><rect x="208" y="173" width="430" height="19" rx="4" fill="#e2e8f0"/><rect x="208" y="173" width="49.6" height="19" rx="4" fill="#7c3aed"/><text x="266.6" y="186.5" font-size="9.6" font-weight="700" fill="#0f172a">6개 (7%)</text><text x="196" y="217" text-anchor="end" font-size="10.0" font-weight="600" fill="#1e293b">REGION (영역 마디)</text><rect x="208" y="204" width="430" height="19" rx="4" fill="#e2e8f0"/><rect x="208" y="204" width="33.1" height="19" rx="4" fill="#0f766e"/><text x="250.1" y="217.5" font-size="9.6" font-weight="700" fill="#0f172a">4개 (5%)</text><text x="196" y="248" text-anchor="end" font-size="10.0" font-weight="600" fill="#1e293b">TERM (종결자)</text><rect x="208" y="235" width="430" height="19" rx="4" fill="#e2e8f0"/><rect x="208" y="235" width="41.3" height="19" rx="4" fill="#475569"/><text x="258.3" y="248.5" font-size="9.6" font-weight="700" fill="#0f172a">5개 (6%)</text>
+  <rect x="756" y="26" width="146" height="232" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="829" y="42" text-anchor="middle" font-size="9.8" font-weight="700" fill="#0f172a">범주별 연산 수</text>
+  <text x="772" y="58" font-size="9.4" font-weight="600" fill="#334155">정수·비트·오버플로</text><text x="890" y="58" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">27</text><line x1="772" y1="64" x2="890" y2="64" stroke="#e2e8f0" stroke-width="1"/><text x="772" y="88" font-size="9.4" font-weight="600" fill="#334155">부동소수점(IEEE-754)</text><text x="890" y="88" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">9</text><line x1="772" y1="94" x2="890" y2="94" stroke="#e2e8f0" stroke-width="1"/><text x="772" y="118" font-size="9.4" font-weight="600" fill="#334155">비교·선택</text><text x="890" y="118" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">3</text><line x1="772" y1="124" x2="890" y2="124" stroke="#e2e8f0" stroke-width="1"/><text x="772" y="148" font-size="9.4" font-weight="600" fill="#334155">형 변환</text><text x="890" y="148" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">10</text><line x1="772" y1="154" x2="890" y2="154" stroke="#e2e8f0" stroke-width="1"/><text x="772" y="178" font-size="9.4" font-weight="600" fill="#334155">기타</text><text x="890" y="178" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">7</text><line x1="772" y1="184" x2="890" y2="184" stroke="#e2e8f0" stroke-width="1"/><text x="772" y="208" font-size="9.4" font-weight="600" fill="#334155">메모리·주소</text><text x="890" y="208" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">7</text><line x1="772" y1="214" x2="890" y2="214" stroke="#e2e8f0" stroke-width="1"/><text x="772" y="238" font-size="9.4" font-weight="600" fill="#334155">원자 연산</text><text x="890" y="238" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">5</text><line x1="772" y1="244" x2="890" y2="244" stroke="#e2e8f0" stroke-width="1"/><text x="772" y="268" font-size="9.4" font-weight="600" fill="#334155">부름·트랩·영역·종결</text><text x="890" y="268" text-anchor="end" font-size="9.6" font-weight="700" fill="#1d4ed8">13</text><line x1="772" y1="274" x2="890" y2="274" stroke="#e2e8f0" stroke-width="1"/>
+</svg>
+      <figcaption>도해 4. src/g_ops.inc에서 실시간 추출한 G-IR 연산의 부수효과 플래그 및 범주 분포.</figcaption>
+    </figure>
+
+    <table class="compact">
+      <thead><tr><th style="width:21%">연산 범주</th><th style="width:7%;text-align:right">개수</th><th>연산 목록 (g_ops.inc 정본 표기)</th></tr></thead>
+      <tbody><tr><td><strong>정수·비트·오버플로</strong></td><td class='num'>27</td><td><code>const</code>, <code>add</code>, <code>sub</code>, <code>mul</code>, <code>mulhi.s</code>, <code>mulhi.u</code>, <code>div.s</code>, <code>div.u</code>, <code>rem.s</code>, <code>rem.u</code>, <code>addo.s</code>, <code>addo.u</code>, <code>subo.s</code>, <code>subo.u</code>, <code>mulo.s</code>, <code>mulo.u</code>, <code>and</code>, <code>or</code>, <code>xor</code>, <code>shl</code>, <code>shr.s</code>, <code>shr.u</code>, <code>rotl</code>, <code>clz</code>, <code>ctz</code>, <code>popcnt</code>, <code>bswap</code></td></tr><tr><td><strong>부동소수점(IEEE-754)</strong></td><td class='num'>9</td><td><code>fadd</code>, <code>fsub</code>, <code>fmul</code>, <code>fdiv</code>, <code>fmin</code>, <code>fmax</code>, <code>fsqrt</code>, <code>fneg</code>, <code>fabs</code></td></tr><tr><td><strong>비교·선택</strong></td><td class='num'>3</td><td><code>icmp</code>, <code>fcmp</code>, <code>select</code></td></tr><tr><td><strong>형 변환</strong></td><td class='num'>10</td><td><code>zext</code>, <code>sext</code>, <code>trunc</code>, <code>fcvt.s</code>, <code>fcvt.u</code>, <code>itof.s</code>, <code>itof.u</code>, <code>fext</code>, <code>ftrunc</code>, <code>bitcast</code></td></tr><tr><td><strong>기타</strong></td><td class='num'>7</td><td><code>vicmp</code>, <code>vfcmp</code>, <code>vsel</code>, <code>splat</code>, <code>extract</code>, <code>insert</code>, <code>shuffle</code></td></tr><tr><td><strong>메모리·주소</strong></td><td class='num'>7</td><td><code>load</code>, <code>store</code>, <code>memcpy</code>, <code>memset</code>, <code>slot</code>, <code>symaddr</code>, <code>ptradd</code></td></tr><tr><td><strong>원자 연산</strong></td><td class='num'>5</td><td><code>aload</code>, <code>astore</code>, <code>armw</code>, <code>acas</code>, <code>fence</code></td></tr><tr><td><strong>부름·트랩·영역·종결</strong></td><td class='num'>13</td><td><code>trapif</code>, <code>fact</code>, <code>call</code>, <code>calli</code>, <code>if</code>, <code>switch</code>, <code>loop</code>, <code>block</code>, <code>exit</code>, <code>next</code>, <code>return</code>, <code>trap</code>, <code>tailcall</code></td></tr></tbody>
+    </table>
+  </section>
+
+  <!-- 4장 -->
+  <section id="s4" class="page-break">
+    <h2><span class="sec-no">04</span>M-IR, x86-64 하강, SysV ABI 격자 및 스택 프레임</h2>
+    <p><code>l_common.c</code>는 구조화된 G-IR 영역을 평탄한 기본 블록 그래프(<strong>M-IR</strong>)로 펴고, 대상마다의 하강(<code>l_x64.c</code>)이 명령을 고릅니다. M-IR은 타겟 테이블(<code>m_target</code>)을 데이터로 주입받아 동작하며, 명령 선택·레지스터 제약·플래그 수명을 타겟 독립적으로 검증합니다.</p>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 290" width="100%" style="max-height:179px;display:block;margin:0 auto" role="img" aria-label="M-IR 평탄화 및 피연산자 제약">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="278" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+
+  <!-- Left: Flattened CFG without critical edge param ambiguity -->
+  <text x="24" y="29" font-size="11" font-weight="700" fill="#0f172a">1) 영역 → 기본 블록 평탄화 (무조건 점프만 인자 전달)</text>
+  <g filter="url(#sh)"><rect x="128" y="44" width="170" height="50" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="213.0" y="59.0" text-anchor="middle" font-size="10.0" font-weight="700" fill="#1e3a8a">b0 (entry, args)</text><text x="213.0" y="72.0" text-anchor="middle" font-size="8.6" fill="#475569">jcc %fl, b1  ; 인자 없음</text><text x="213.0" y="84.0" text-anchor="middle" font-size="8.6" fill="#475569">jmp b2       ; 인자 없음</text></g>
+  <g filter="url(#sh)"><rect x="34" y="130" width="152" height="48" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="110.0" y="144.4" text-anchor="middle" font-size="10.0" font-weight="700" fill="#14532d">b1 (then)</text><text x="110.0" y="156.9" text-anchor="middle" font-size="8.6" fill="#475569">mov %v1, 10</text><text x="110.0" y="168.4" text-anchor="middle" font-size="8.6" fill="#475569">jmp b3(%v1)</text></g>
+  <g filter="url(#sh)"><rect x="238" y="130" width="152" height="48" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="314.0" y="144.4" text-anchor="middle" font-size="10.0" font-weight="700" fill="#14532d">b2 (else)</text><text x="314.0" y="156.9" text-anchor="middle" font-size="8.6" fill="#475569">mov %v2, 20</text><text x="314.0" y="168.4" text-anchor="middle" font-size="8.6" fill="#475569">jmp b3(%v2)</text></g>
+  <g filter="url(#sh)"><rect x="118" y="214" width="190" height="48" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="213.0" y="228.4" text-anchor="middle" font-size="10.0" font-weight="700" fill="#0c4a6e">b3(%p0) (join)</text><text x="213.0" y="240.9" text-anchor="middle" font-size="8.6" fill="#475569">블록 b1·b2 끝에 평행 이동</text><text x="213.0" y="252.4" text-anchor="middle" font-size="8.6" fill="#475569">critical edge 이동 충돌 0</text></g>
+  <line x1="170" y1="94" x2="112" y2="128" stroke="#334155" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="256" y1="94" x2="312" y2="128" stroke="#334155" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="112" y1="178" x2="176" y2="212" stroke="#16a34a" stroke-width="1.4" marker-end="url(#arr-teal)"/>
+  <line x1="312" y1="178" x2="250" y2="212" stroke="#16a34a" stroke-width="1.4" marker-end="url(#arr-teal)"/>
+
+  <!-- Divider -->
+  <line x1="422" y1="22" x2="422" y2="268" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>
+
+  <!-- Right Top: Operand Constraints -->
+  <text x="444" y="29" font-size="11" font-weight="700" fill="#0f172a">2) 피연산자 제약 모델 (m_cons)</text>
+  <g filter="url(#sh)"><rect x="444" y="44" width="84" height="52" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="486.0" y="59.6" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">M_C_ANY</text><text x="486.0" y="73.1" text-anchor="middle" font-size="8.3" fill="#475569">레지스터</text><text x="486.0" y="85.6" text-anchor="middle" font-size="8.3" fill="#475569">또는 스택</text></g>
+  <g filter="url(#sh)"><rect x="536" y="44" width="84" height="52" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="578.0" y="59.6" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1e3a8a">M_C_REG</text><text x="578.0" y="73.1" text-anchor="middle" font-size="8.3" fill="#475569">임의의</text><text x="578.0" y="85.6" text-anchor="middle" font-size="8.3" fill="#475569">물리 레지스터</text></g>
+  <g filter="url(#sh)"><rect x="628" y="44" width="84" height="52" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="670.0" y="59.6" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400e">M_C_FIXED</text><text x="670.0" y="73.1" text-anchor="middle" font-size="8.3" fill="#475569">지정 레지스터</text><text x="670.0" y="85.6" text-anchor="middle" font-size="8.3" fill="#475569">rax/rcx/rdi</text></g>
+  <g filter="url(#sh)"><rect x="720" y="44" width="86" height="52" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="763.0" y="59.6" text-anchor="middle" font-size="9.5" font-weight="700" fill="#4c1d95">M_C_REUSE</text><text x="763.0" y="73.1" text-anchor="middle" font-size="8.3" fill="#475569">2-주소 공유</text><text x="763.0" y="85.6" text-anchor="middle" font-size="8.3" fill="#475569">def == use[k]</text></g>
+  <g filter="url(#sh)"><rect x="814" y="44" width="84" height="52" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.4"/><text x="856.0" y="59.6" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991b1b">M_C_STACK</text><text x="856.0" y="73.1" text-anchor="middle" font-size="8.3" fill="#475569">스택 슬롯</text><text x="856.0" y="85.6" text-anchor="middle" font-size="8.3" fill="#475569">전용 배치</text></g>
+
+  <!-- Right Bottom: Flags vreg lifetime -->
+  <text x="444" y="130" font-size="11" font-weight="700" fill="#0f172a">3) 플래그 가상 레지스터 (M_RC_FLAGS) 수명 불변식</text>
+  <rect x="444" y="144" width="454" height="118" rx="8" fill="#ffffff" stroke="#94a3b8"/>
+  <g filter="url(#sh)"><rect x="462" y="162" width="120" height="44" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="522.0" y="180.5" text-anchor="middle" font-size="9.8" font-weight="700" fill="#14532d">cmp %a, %b</text><text x="522.0" y="193.7" text-anchor="middle" font-size="8.4" fill="#475569">def %fl (fdefs)</text></g>
+  <g filter="url(#sh)"><rect x="614" y="162" width="118" height="44" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 2"/><text x="673.0" y="180.5" text-anchor="middle" font-size="9.8" font-weight="700" fill="#991b1b">add %x, %y</text><text x="673.0" y="193.7" text-anchor="middle" font-size="8.4" fill="#475569">FL_WRITES</text></g>
+  <g filter="url(#sh)"><rect x="764" y="162" width="116" height="44" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="822.0" y="180.5" text-anchor="middle" font-size="9.8" font-weight="700" fill="#0c4a6e">jcc.lt b1</text><text x="822.0" y="193.7" text-anchor="middle" font-size="8.4" fill="#475569">use %fl (freads)</text></g>
+  <line x1="582" y1="184" x2="612" y2="184" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="3 2" marker-end="url(#arr-red)"/>
+  <line x1="732" y1="184" x2="762" y2="184" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="3 2" marker-end="url(#arr-red)"/>
+  <text x="671" y="232" text-anchor="middle" font-size="9.4" font-weight="700" fill="#991b1b">사이 명령이 플래그를 쓰거나 깨면 m_verify(FLAGS) 및 m_check(FLAGS)가 즉시 거부</text>
+  <text x="671" y="249" text-anchor="middle" font-size="8.8" fill="#475569">예외: M_FL_NONE(mov·lea·push/pop·xchg) 명령만 플래그 수명 구간 내부 통과 허용</text>
+</svg>
+      <figcaption>도해 5. 영역 평탄화(critical edge 제거로 무조건 점프만 인자 전달), 피연산자 제약 모델, 플래그 가상 레지스터 수명 규칙.</figcaption>
+    </figure>
+
+    <div class="math-box">
+      <div class="mt">수학적 이론 ③ · SysV AMD64 결합 반격자(Join-Semilattice) &amp; 정렬 격자 산술</div>
+      <p>C 구조체/공용체(<code>byval</code>/<code>sret</code>)의 8바이트 조각(eightbyte) 분류는 전순서 유한 반격자 <strong>(L, ⊔, ⊥)</strong> 위의 필드에 대한 유한 결합으로 계산됩니다(<code>l_x64.c:merge_class</code>). <code>⊥ = NO_CLASS ⊑ SSE ⊑ INT ⊑ MEM = ⊤</code>이며 교환·결합·멱등 법칙을 만족하므로 필드 순회 순서에 무관하게 유일한 분류 결과를 얻습니다.</p>
+      <div class="eq">class(eb) = ⊔<sub>f ∈ eb</sub> class(f) &nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp; up(x, a) = ⌈x / a⌉ · a = (x + a − 1) &amp; ~(a − 1)</div>
+      <p>스택 슬롯 배치는 2의 거듭제곱 정렬값 <code>a</code>에 대해 내림차순으로 <code>up(x, a)</code>를 적용해 내부 단편화를 최소화하며, 16바이트 초과 정렬(최대 4,096B)은 <code>rsp</code> 정렬 후 <code>rbx</code> 기준 오프셋으로 접근합니다.</p>
+    </div>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 352" width="100%" style="max-height:216px;display:block;margin:0 auto" role="img" aria-label="SysV AMD64 분류 격자 및 x86-64 스택 프레임">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="340" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+
+  <!-- Left: SysV Semilattice -->
+  <text x="220" y="29" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">SysV AMD64 8바이트 분류 반격자 (l_x64.c)</text>
+  <g filter="url(#sh)"><rect x="148" y="46" width="144" height="38" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.4"/><text x="220.0" y="62.0" text-anchor="middle" font-size="10.0" font-weight="700" fill="#991b1b">SYSV_MEM (⊤)</text><text x="220.0" y="73.4" text-anchor="middle" font-size="8.4" fill="#475569">메모리/스택 전달 · sret</text></g>
+  <g filter="url(#sh)"><rect x="148" y="114" width="144" height="38" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="220.0" y="130.0" text-anchor="middle" font-size="10.0" font-weight="700" fill="#1e3a8a">SYSV_INT</text><text x="220.0" y="141.4" text-anchor="middle" font-size="8.4" fill="#475569">GPR (rdi..r9 / rax, rdx)</text></g>
+  <g filter="url(#sh)"><rect x="148" y="182" width="144" height="38" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="220.0" y="198.0" text-anchor="middle" font-size="10.0" font-weight="700" fill="#0c4a6e">SYSV_SSE</text><text x="220.0" y="209.4" text-anchor="middle" font-size="8.4" fill="#475569">XMM (xmm0..xmm7)</text></g>
+  <g filter="url(#sh)"><rect x="148" y="250" width="144" height="38" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4"/><text x="220.0" y="266.0" text-anchor="middle" font-size="10.0" font-weight="700" fill="#334155">SYSV_NO_CLASS (⊥)</text><text x="220.0" y="277.4" text-anchor="middle" font-size="8.4" fill="#475569">초기값 / 빈 패딩</text></g>
+  <line x1="220" y1="250" x2="220" y2="222" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="220" y1="182" x2="220" y2="154" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="220" y1="114" x2="220" y2="86" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <rect x="26" y="302" width="388" height="32" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="220" y="322" text-anchor="middle" font-size="8.9" fill="#334155">규칙: 크기 &gt; 16 B 또는 미정렬 필드 → MEM · 결합(⊔)은 교환/결합/멱등</text>
+
+  <text x="58" y="138" font-size="8.8" fill="#475569">merge_class(a, b):</text>
+  <text x="58" y="153" font-size="8.5" fill="#1d4ed8">INT ⊔ SSE = INT</text>
+  <text x="58" y="168" font-size="8.5" fill="#dc2626">x ⊔ MEM = MEM</text>
+  <text x="58" y="183" font-size="8.5" fill="#475569">x ⊔ ⊥ = x</text>
+
+  <!-- Right annotations for register reversion -->
+  <rect x="304" y="96" width="114" height="90" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.0"/>
+  <text x="361" y="114" text-anchor="middle" font-size="9.0" font-weight="700" fill="#15803d">레지스터 환원</text>
+  <text x="361" y="131" text-anchor="middle" font-size="8.2" fill="#334155">인자 분류 도중</text>
+  <text x="361" y="144" text-anchor="middle" font-size="8.2" fill="#334155">GPR/XMM 부족 시</text>
+  <text x="361" y="157" text-anchor="middle" font-size="8.2" fill="#334155">전부 메모리 배치 후</text>
+  <text x="361" y="170" text-anchor="middle" font-size="8.2" fill="#15803d">다음 인자는 레지스터 재사용</text>
+
+  <!-- Divider -->
+  <line x1="440" y1="22" x2="440" y2="336" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>
+
+  <!-- Right: Stack frame layout -->
+  <text x="678" y="29" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">x86-64 스택 프레임 배치 (l_x64_frame.c, 높은 주소 ↑)</text>
+
+  <!-- Stack blocks -->
+  <rect x="520" y="44" width="290" height="32" rx="4" fill="#f1f5f9" stroke="#64748b"/>
+  <text x="665" y="64" text-anchor="middle" font-size="9.6" font-weight="700" fill="#334155">M_SLOT_ARGS_IN (호출자 전달 스택 인자)</text>
+  <text x="512" y="64" text-anchor="end" font-size="8.7" font-family="monospace" fill="#475569">rbp+16</text>
+
+  <rect x="520" y="78" width="290" height="28" rx="4" fill="#fef3c7" stroke="#d97706"/>
+  <text x="665" y="96" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400e">복귀 주소 (call push rip)</text>
+  <text x="512" y="96" text-anchor="end" font-size="8.7" font-family="monospace" fill="#475569">rbp+8</text>
+
+  <rect x="520" y="108" width="290" height="28" rx="4" fill="#dbeafe" stroke="#1d4ed8"/>
+  <text x="665" y="126" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1e3a8a">저장된 호출자 rbp (CFI: def_cfa rbp, 16)</text>
+  <text x="512" y="126" text-anchor="end" font-size="8.7" font-family="monospace" fill="#1d4ed8">rbp →</text>
+
+  <rect x="520" y="138" width="290" height="36" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+  <text x="665" y="155" text-anchor="middle" font-size="9.4" font-weight="700" fill="#4c1d95">callee-saved 저장 영역 (save_area, 16B 정렬)</text>
+  <text x="665" y="168" text-anchor="middle" font-size="8.2" fill="#5b21b6">preserve_none 내부 함수는 r12..r15 생략</text>
+  <text x="512" y="158" text-anchor="end" font-size="8.5" font-family="monospace" fill="#475569">-save</text>
+
+  <rect x="520" y="176" width="290" height="40" rx="4" fill="#dcfce7" stroke="#16a34a"/>
+  <text x="665" y="194" text-anchor="middle" font-size="9.4" font-weight="700" fill="#14532d">로컬 슬롯 · 스필 슬롯 (align ≤ 16)</text>
+  <text x="665" y="208" text-anchor="middle" font-size="8.2" fill="#166534">정렬 내림차순 배치 · rbp 음수 오프셋</text>
+  <text x="512" y="198" text-anchor="end" font-size="8.5" font-family="monospace" fill="#475569">-below</text>
+
+  <rect x="520" y="218" width="290" height="42" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-dasharray="4 2"/>
+  <text x="665" y="236" text-anchor="middle" font-size="9.4" font-weight="700" fill="#0c4a6e">초과 정렬 슬롯 (align &gt; 16, 최대 4096)</text>
+  <text x="665" y="250" text-anchor="middle" font-size="8.2" fill="#0369a1">rsp &amp; -amax 정렬 후 rbx 기준 오프셋 접근</text>
+  <text x="512" y="241" text-anchor="end" font-size="8.5" font-family="monospace" fill="#0284c7">rbx →</text>
+
+  <rect x="520" y="262" width="290" height="36" rx="4" fill="#f1f5f9" stroke="#475569"/>
+  <text x="665" y="279" text-anchor="middle" font-size="9.4" font-weight="700" fill="#0f172a">M_SLOT_ARGS_OUT (나가는 스택 인자, 16B 정렬)</text>
+  <text x="665" y="292" text-anchor="middle" font-size="8.2" fill="#475569">프레임 ≤ 256 KiB · &gt; 4 KiB 시 페이지 프로브</text>
+  <text x="512" y="282" text-anchor="end" font-size="8.7" font-family="monospace" fill="#0f172a">rsp →</text>
+
+  <!-- Right side growth arrow -->
+  <line x1="830" y1="54" x2="830" y2="288" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="840" y="168" font-size="8.6" fill="#475569">스택 성장</text>
+  <text x="840" y="182" font-size="8.6" fill="#475569">(-방향)</text>
+
+  <rect x="460" y="306" width="440" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="680" y="324" text-anchor="middle" font-size="8.8" fill="#334155">호출 직전 불변식: rsp ≡ 0 (mod 16) · 진입 직후 rsp ≡ 8 (mod 16) · 상한 MAX_FRAME = 256 KiB</text>
+</svg>
+      <figcaption>도해 6. SysV AMD64 8바이트 분류 반격자 및 레지스터 환원(좌), l_x64_frame.c 스택 프레임 배치 및 CFI/프로브 불변식(우).</figcaption>
+    </figure>
+
+    <div class="two-col">
+      <div>
+        <h3>x86-64 명령 테이블 집계 (127행)</h3>
+        <table class="compact">
+          <thead><tr><th>범주</th><th style="text-align:right">행 수</th><th>대표 니모닉</th></tr></thead>
+          <tbody><tr><td><strong>이동·확장·주소</strong></td><td class='num'>12</td><td><code>bsf, bsr, lea, mov, movabs, movsb, movsl, movsw</code></td></tr><tr><td><strong>정수 산술·비트·시프트</strong></td><td class='num'>28</td><td><code>adc, add, and, bswap, cmp, cxx, div, idiv</code></td></tr><tr><td><strong>조건 이동·설정·교환</strong></td><td class='num'>3</td><td><code>cmov, set, xchg</code></td></tr><tr><td><strong>원자 연산</strong></td><td class='num'>3</td><td><code>cmpxchg, xadd, xchg</code></td></tr><tr><td><strong>SSE 부동·변환</strong></td><td class='num'>20</td><td><code>adds, andnp, andp, cmps, cvtsd2ss, cvtsi2sd, cvtsi2ss, cvtss2sd</code></td></tr><tr><td><strong>분기·부름·복귀·스택</strong></td><td class='num'>9</td><td><code>call, j, jmp, mfence, ret, ud2</code></td></tr></tbody>
+        </table>
+      </div>
+      <div>
+        <h3>내부 호출 규약 비교 (SysV vs preserve_none)</h3>
+        <table class="compact">
+          <thead><tr><th>항목</th><th>기본 (v0 / SysV)</th><th>--preserve-none</th></tr></thead>
+          <tbody>
+            <tr><td>정수 인자 레지스터</td><td>6개 (<code>rdi..r9</code>)</td><td>10개 (+<code>r12..r15</code>)</td></tr>
+            <tr><td>callee-saved</td><td><code>rbx,rbp,r12..r15</code></td><td>내부: <code>rbx,rbp</code>만</td></tr>
+            <tr><td>C/export/cabi 경계</td><td>SysV 준수</td><td>SysV 유지(자동 보호)</td></tr>
+            <tr><td><code>symaddr</code> 대상</td><td>SysV/v0</td><td><code>l_out.pn</code> 자동 제외</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <h3>세 대상의 호출 규약 (C와 만나는 곳)</h3>
+    <table class="compact">
+      <thead><tr><th>항목</th><th><code>x86-64</code> (System V)</th><th><code>aarch64</code> (AAPCS64)</th><th><code>x86-64-windows</code></th></tr></thead>
+      <tbody>
+        <tr><td>정수 / 부동 인자</td><td>6 / 8개, 따로 센다</td><td>8 / 8개, 따로 센다</td><td>합쳐 4개, 자리 번호를 함께 센다</td></tr>
+        <tr><td>구조체를 값으로</td><td>16바이트까지 8바이트씩 분류</td><td>16바이트까지, 같은 부동 넷까지</td><td>1·2·4·8바이트만, 나머지는 사본의 주소</td></tr>
+        <tr><td><code>i128</code></td><td>정수 레지스터 둘</td><td>정수 레지스터 둘(짝수부터)</td><td>주소로 받고 <code>xmm0</code>으로 돌려준다</td></tr>
+        <tr><td>부르기 전에 비우는 칸</td><td>없음</td><td>없음</td><td>32바이트</td></tr>
+        <tr><td>풀기 정보</td><td>DWARF CFI</td><td>DWARF CFI</td><td><code>.pdata</code>/<code>.xdata</code>, 정해진 끝머리 꼴</td></tr>
+        <tr><td>바깥 기호</td><td>GOT · PLT</td><td>GOT · PLT</td><td><code>.rdata</code>의 주소 칸, import library</td></tr>
+      </tbody>
+    </table>
+    <p>x86-64의 두 대상은 하강(<code>l_x64.c</code>)이 하나이고 규약의 표(<code>conv</code>)만 다릅니다. lowend의 함수끼리는 저마다의 규약을 넓힌 것(결과 여섯까지)을 씁니다.</p>
+  </section>
+
+  <!-- 5장 -->
+  <section id="s5" class="page-break">
+    <h2><span class="sec-no">05</span>생존성 분석, 선형 스캔 레지스터 배정, 평행 이동, 독립 검증기</h2>
+    <p>레지스터 배정 단계는 <strong>분석(<code>m_live</code>)</strong> → <strong>배정(<code>m_scan</code> 또는 기준선 <code>m_alloc</code>)</strong> → <strong>평행 이동 배치(<code>m_moves</code>)</strong> → <strong>독립 검증(<code>m_check</code>)</strong>의 4단계로 분리되어 있습니다. 특히 <code>m_check</code>는 <code>m_live</code>를 재사용하지 않고 자체 데이터플로 해석기를 돌려 배정기의 버그가 검증을 통과하지 못하게 막습니다.</p>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 296" width="100%" role="img" aria-label="4-위치 생존 구간 및 선형 스캔 차단 창">
+  <rect x="6" y="6" width="908" height="284" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="24" y="29" font-size="11" font-weight="700" fill="#0f172a">m_live.c 4-위치 모델과 m_scan.c 선형 스캔 차단 창 (슬롯 s당 4개 위치)</text>
+
+  <!-- Slot columns -->
+  <rect x="130" y="48" width="144" height="32" rx="4" fill="#dbeafe" stroke="#1d4ed8"/>
+  <text x="202" y="68" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1e3a8a">slot 0: args (%a, %b)</text>
+  <rect x="278" y="48" width="144" height="32" rx="4" fill="#e0f2fe" stroke="#0284c7"/>
+  <text x="350" y="68" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0c4a6e">slot 1: add %c, %a, %b</text>
+  <rect x="426" y="48" width="144" height="32" rx="4" fill="#fee2e2" stroke="#dc2626"/>
+  <text x="498" y="68" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991b1b">slot 2: call @foo</text>
+  <rect x="574" y="48" width="144" height="32" rx="4" fill="#dcfce7" stroke="#16a34a"/>
+  <text x="646" y="68" text-anchor="middle" font-size="9.5" font-weight="700" fill="#14532d">slot 3: use %a</text>
+  <rect x="722" y="48" width="174" height="32" rx="4" fill="#f1f5f9" stroke="#64748b"/>
+  <text x="809" y="68" text-anchor="middle" font-size="9.5" font-weight="700" fill="#334155">slot 4: ret %c</text>
+
+  <!-- Sub-positions labels for slot 2 -->
+  <text x="444" y="96" text-anchor="middle" font-size="7.6" fill="#475569">4s+0</text>
+  <text x="480" y="96" text-anchor="middle" font-size="7.6" fill="#b91c1c">4s+1</text>
+  <text x="516" y="96" text-anchor="middle" font-size="7.6" fill="#b91c1c">4s+2</text>
+  <text x="552" y="96" text-anchor="middle" font-size="7.6" fill="#475569">4s+3</text>
+  <text x="444" y="106" text-anchor="middle" font-size="7.1" fill="#64748b">EU</text>
+  <text x="480" y="106" text-anchor="middle" font-size="7.1" fill="#b91c1c">ED</text>
+  <text x="516" y="106" text-anchor="middle" font-size="7.1" fill="#b91c1c">LU</text>
+  <text x="552" y="106" text-anchor="middle" font-size="7.1" fill="#64748b">LD</text>
+
+  <!-- Background grid -->
+  <rect x="130" y="114" width="766" height="126" fill="#ffffff" stroke="#cbd5e1" rx="5"/>
+  <line x1="276" y1="114" x2="276" y2="240" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="424" y1="114" x2="424" y2="240" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="572" y1="114" x2="572" y2="240" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="720" y1="114" x2="720" y2="240" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Clobber window on slot 2 [4s+1, 4s+3) -->
+  <rect x="462" y="114" width="74" height="126" fill="#fee2e2" fill-opacity="0.72"/>
+  <text x="499" y="128" text-anchor="middle" font-size="8.0" font-weight="700" fill="#991b1b">clobber 창</text>
+
+  <!-- Interval rows -->
+  <text x="120" y="152" text-anchor="end" font-size="9.8" font-weight="700" fill="#1e3a8a">%a (crosses call)</text>
+  <rect x="236" y="140" width="380" height="17" rx="4" fill="#2563eb"/>
+  <text x="426" y="152" text-anchor="middle" font-size="8.2" font-weight="700" fill="#ffffff">callee-saved (rbx/r12..) 또는 스필</text>
+
+  <text x="120" y="182" text-anchor="end" font-size="9.8" font-weight="700" fill="#0f766e">%b (short)</text>
+  <rect x="236" y="170" width="74" height="17" rx="4" fill="#0d9488"/>
+  <text x="322" y="182" font-size="8.2" fill="#0f766e">caller-saved (rax/rcx..) 가능</text>
+
+  <text x="120" y="212" text-anchor="end" font-size="9.8" font-weight="700" fill="#6d28d9">%c (구멍 포함)</text>
+  <rect x="386" y="200" width="38" height="17" rx="4" fill="#7c3aed"/>
+  <rect x="460" y="200" width="78" height="17" rx="4" fill="#f3e8ff" stroke="#a855f7" stroke-dasharray="3 2"/>
+  <text x="499" y="212" text-anchor="middle" font-size="7.6" font-weight="600" fill="#6b21a8">hole (재사용)</text>
+  <rect x="574" y="200" width="186" height="17" rx="4" fill="#7c3aed"/>
+  <text x="667" y="212" text-anchor="middle" font-size="8.0" font-weight="700" fill="#ffffff">반열린 구간 합집합 ⋃ [s_i, e_i)</text>
+
+  <!-- Legend / Rules -->
+  <rect x="26" y="250" width="870" height="30" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="461" y="269" text-anchor="middle" font-size="8.9" fill="#334155">차단 구간: 고정 use [4s, p+1) · 고정 def [p, 4s+4) · clobber [4s+1, 4s+3) · scratch [4s, 4s+4)  |  EU=early use, ED=early def, LU=late use, LD=late def</text>
+</svg>
+      <figcaption>도해 7. m_live.c의 RPO 4-위치 타임라인(EU/ED/LU/LD), 구멍(hole)이 포함된 생존 구간, m_scan.c 차단 창.</figcaption>
+    </figure>
+
+    <div class="two-col">
+      <div class="math-box">
+        <div class="mt">수학적 이론 ④-A · 후방향 생존성 최소 고정점 (Tarski/Kleene)</div>
+        <p>유한 멱집합 격자 <strong>(2<sup>V</sup>, ⊆)</strong> 위에서 블록별 생존 집합 방정식은 단조(monotone) 사상이므로, 공집합에서 반복하면 유한 단계 안에 유일한 최소 고정점 <code>lfp(F)</code>에 수렴합니다.</p>
+        <div class="eq">in[b] = use[b] ∪ (out[b] ∖ def[b])</div>
+        <div class="eq">out[b] = ⋃<sub>s ∈ succ(b)</sub> ( (in[s] ∖ params[s]) ∪ args(b → s) )</div>
+        <p>슬롯 <code>s</code>를 4개 위치(<code>4s+0..3</code>)로 세분화하여 호출(call)의 <em>late use</em>와 <em>early def</em>가 정확히 클로버 창 <code>[4s+1, 4s+3)</code>과 구분되도록 합니다.</p>
+      </div>
+      <div class="math-box">
+        <div class="mt">수학적 이론 ④-B · 평탄 격자 추상 해석 (m_check)</div>
+        <p>배정 검증기 <code>m_check.c</code>는 각 물리 위치(레지스터·스필 슬롯)가 어떤 가상 레지스터 <code>v</code>를 담는지 높이 2인 평탄 격자 <strong>(L<sub>flat</sub>, ⊑)</strong> 위에서 전방향으로 추적합니다.</p>
+        <div class="eq">⊤ (미도달) ⊒ v<sub>i</sub> (유일 값) ⊒ UNK (충돌/불명)</div>
+        <div class="eq">v<sub>1</sub> ⊓ v<sub>2</sub> = v<sub>1</sub> (if v<sub>1</sub>=v<sub>2</sub>), else UNK</div>
+        <p>복잡한 간섭 그래프나 생존 구간 대신 상태 전이를 직접 모사하므로, <code>SHAPE</code>·<code>LOC</code>·<code>CONS</code>·<code>VALUE</code>·<code>FLAGS</code>·<code>PARAM</code> 6개 규칙 위반을 독립적으로 잡아냅니다.</p>
+      </div>
+    </div>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 264" width="100%" role="img" aria-label="평행 이동 함수형 그래프 분해 및 사이클 해소">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="252" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="24" y="29" font-size="11" font-weight="700" fill="#0f172a">m_moves.c 평행 이동: 각 dst의 진입 차수가 1인 함수형 그래프 → 트리 + 서로소 사이클 분해</text>
+
+  <!-- Case 1: Acyclic chain -->
+  <rect x="22" y="46" width="278" height="196" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.3"/>
+  <text x="161" y="68" text-anchor="middle" font-size="10.2" font-weight="700" fill="#15803d">① 비순환 경로 (위상 역순 방출)</text>
+  <text x="161" y="84" text-anchor="middle" font-size="8.6" fill="#475569">의존자 없는 dst부터 순서대로 mov</text>
+  <circle cx="72" cy="128" r="22" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+  <text x="72" y="132" text-anchor="middle" font-size="10" font-weight="700" fill="#14532d">r8</text>
+  <circle cx="161" cy="128" r="22" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+  <text x="161" y="132" text-anchor="middle" font-size="10" font-weight="700" fill="#14532d">r9</text>
+  <circle cx="250" cy="128" r="22" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+  <text x="250" y="132" text-anchor="middle" font-size="10" font-weight="700" fill="#14532d">r10</text>
+  <line x1="94" y1="128" x2="137" y2="128" stroke="#15803d" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+  <line x1="183" y1="128" x2="226" y2="128" stroke="#15803d" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+  <rect x="44" y="174" width="234" height="50" rx="6" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="161" y="194" text-anchor="middle" font-size="9.0" font-family="monospace" fill="#14532d">1) mov %r9, %r10</text>
+  <text x="161" y="211" text-anchor="middle" font-size="9.0" font-family="monospace" fill="#14532d">2) mov %r8, %r9   (원본 보존)</text>
+
+  <!-- Case 2: GPR cycle -> xchg -->
+  <rect x="320" y="46" width="280" height="196" rx="9" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.3"/>
+  <text x="460" y="68" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e3a8a">② 정수 레지스터 사이클 (xchg 분해)</text>
+  <text x="460" y="84" text-anchor="middle" font-size="8.6" fill="#475569">순환 치환 = k-1개 호환(transposition) 곱</text>
+  <circle cx="460" cy="116" r="20" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+  <text x="460" y="120" text-anchor="middle" font-size="9.8" font-weight="700" fill="#1e3a8a">rax</text>
+  <circle cx="394" cy="156" r="20" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+  <text x="394" y="160" text-anchor="middle" font-size="9.8" font-weight="700" fill="#1e3a8a">rbx</text>
+  <circle cx="526" cy="156" r="20" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+  <text x="526" y="160" text-anchor="middle" font-size="9.8" font-weight="700" fill="#1e3a8a">rcx</text>
+  <line x1="442" y1="126" x2="412" y2="145" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arr-blue)"/>
+  <line x1="414" y1="156" x2="504" y2="156" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arr-blue)"/>
+  <line x1="508" y1="145" x2="478" y2="126" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arr-blue)"/>
+  <rect x="342" y="182" width="236" height="44" rx="6" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="460" y="200" text-anchor="middle" font-size="8.9" font-family="monospace" fill="#1e3a8a">xchg %rax, %rbx; xchg %rbx, %rcx</text>
+  <text x="460" y="216" text-anchor="middle" font-size="8.3" fill="#3b82f6">임시 슬롯 불필요 · 플래그 보존</text>
+
+  <!-- Case 3: Float/Mem cycle -> park -->
+  <rect x="620" y="46" width="278" height="196" rx="9" fill="#ffffff" stroke="#b45309" stroke-width="1.3"/>
+  <text x="759" y="68" text-anchor="middle" font-size="10.2" font-weight="700" fill="#92400e">③ 부동·메모리 사이클 (park 절단)</text>
+  <text x="759" y="84" text-anchor="middle" font-size="8.6" fill="#475569">슬롯↔슬롯은 scratch(%r11) 경유</text>
+  <circle cx="696" cy="130" r="22" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+  <text x="696" y="134" text-anchor="middle" font-size="9.4" font-weight="700" fill="#92400e">xmm0</text>
+  <circle cx="822" cy="130" r="22" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+  <text x="822" y="134" text-anchor="middle" font-size="9.4" font-weight="700" fill="#92400e">slot</text>
+  <path d="M 716 118 Q 759 94 802 118" fill="none" stroke="#b45309" stroke-width="1.4" marker-end="url(#arr-amber)"/>
+  <path d="M 802 142 Q 759 166 716 142" fill="none" stroke="#b45309" stroke-width="1.4" marker-end="url(#arr-amber)"/>
+  <rect x="642" y="176" width="234" height="50" rx="6" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="759" y="195" text-anchor="middle" font-size="8.6" font-family="monospace" fill="#78350f">1) park ← xmm0   2) xmm0 ← slot</text>
+  <text x="759" y="212" text-anchor="middle" font-size="8.6" font-family="monospace" fill="#78350f">3) slot ← park   (사이클 완전 해소)</text>
+</svg>
+      <figcaption>도해 8. m_moves.c 평행 이동의 함수형 그래프 분해: 비순환 경로 위상 정렬, 정수 사이클 xchg 호환 곱, 부동/메모리 park 절단.</figcaption>
+    </figure>
+
+    <p>블록 경계에서 블록 인자를 전달하는 동시 대입 <code>{dst<sub>i</sub> ← src<sub>i</sub>}</code>은 각 목적지 정점의 진입 차수가 1 이하인 <strong>함수형 그래프</strong>입니다. 모든 유한 함수형 그래프는 <em>비순환 트리</em>와 <em>서로소 순환 사이클</em>로 유일하게 분해됩니다. 순수 정수 레지스터 사이클은 대칭군 <code>S<sub>n</sub></code>의 성질 <code>(a<sub>1</sub> a<sub>2</sub> … a<sub>k</sub>) = (a<sub>1</sub> a<sub>2</sub>)∘(a<sub>2</sub> a<sub>3</sub>)∘…∘(a<sub>k−1</sub> a<sub>k</sub>)</code>에 따라 임시 슬롯 없이 <code>k−1</code>개의 <code>xchg</code>로 해소하며, 부동소수점·메모리 포함 사이클은 <code>park</code> 슬롯으로 1회 절단합니다.</p>
+  </section>
+
+  <!-- 6장 -->
+  <section id="s6" class="page-break">
+    <h2><span class="sec-no">06</span>최적화 아키텍처, 패스 순서 불변성 및 로드맵</h2>
+    <p><code>lowend</code>의 최적화는 <strong>“패스 순서에 따라 최적화가 되었다가 안 되었다가 하지 않는다”</strong>는 불변 원칙을 중심으로 설계되었습니다. 개별 최적화는 <code>src/g_pass.c</code>의 불변 패스 테이블에 등록되며, <code>g_pass_run_list</code>가 어떤 패스도 더 이상 모듈을 변경하지 않을 때(고정점)까지 반복 실행하고, 변경이 일어난 모든 패스 직후 <code>g_verify</code>를 자동 호출합니다.</p>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 342" width="100%" role="img" aria-label="최적화 파이프라인 및 aegraph 고정점 구조">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="330" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+
+  <!-- Left: g_pass fixed-point engine -->
+  <rect x="20" y="20" width="548" height="232" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="38" y="42" font-size="11.0" font-weight="700" fill="#4c1d95">g_pass 고정점 파이프라인 (구현됨 · 등록 패스 10개 · max_rounds=16)</text>
+  <text x="38" y="57" font-size="8.8" fill="#64748b">패스 순서에 따른 누락(Phase-Ordering)을 고정점 반복 + 매 변경 후 g_verify로 차단</text>
+
+  <g filter="url(#sh)"><rect x="38" y="76" width="152" height="82" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="114.0" y="100.6" text-anchor="middle" font-size="10.0" font-weight="700" fill="#3b0764">aegraph 통합 코어</text><text x="114.0" y="121.9" text-anchor="middle" font-size="8.4" fill="#475569">상태: 구현됨</text><text x="114.0" y="141.6" text-anchor="middle" font-size="8.4" fill="#475569">해시 동치·규칙·범위 정교화</text></g>
+  <g filter="url(#sh)"><rect x="232" y="76" width="158" height="82" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="311.0" y="100.6" text-anchor="middle" font-size="10.0" font-weight="700" fill="#3b0764">메모리 · 슬롯 정리</text><text x="311.0" y="121.9" text-anchor="middle" font-size="8.4" fill="#475569">상태: 구현됨</text><text x="311.0" y="141.6" text-anchor="middle" font-size="8.4" fill="#475569">mem2reg · DSE · 읽기 줄이기</text></g>
+  <g filter="url(#sh)"><rect x="428" y="76" width="122" height="40" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="489.0" y="92.8" text-anchor="middle" font-size="9.6" font-weight="700" fill="#3b0764">inline</text><text x="489.0" y="104.8" text-anchor="middle" font-size="8.0" fill="#475569">위 둘이 멈춘 판에만</text></g>
+  <g filter="url(#sh)"><rect x="428" y="122" width="122" height="36" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="489.0" y="137.1" text-anchor="middle" font-size="9.6" font-weight="700" fill="#92400e">g_verify</text><text x="489.0" y="147.9" text-anchor="middle" font-size="8.0" fill="#475569">바꿀 때마다</text></g>
+
+  <line x1="190" y1="106" x2="230" y2="106" stroke="#6d28d9" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+  <line x1="230" y1="132" x2="192" y2="132" stroke="#6d28d9" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+  <line x1="390" y1="140" x2="426" y2="140" stroke="#d97706" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+
+  <!-- Fixed point loop feedback -->
+  <path d="M 489 158 L 489 194 L 114 194 L 114 160" fill="none" stroke="#6d28d9" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arr-purple)"/>
+  <rect x="200" y="182" width="212" height="24" rx="12" fill="#f5f3ff" stroke="#7c3aed"/>
+  <text x="306" y="198" text-anchor="middle" font-size="8.7" font-weight="700" fill="#4c1d95">changed == true → 다음 라운드 재진입</text>
+
+  <rect x="38" y="216" width="512" height="26" rx="5" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="294" y="233" text-anchor="middle" font-size="8.6" fill="#334155">멱등성 계약: opt(opt(M)) == opt(M)  |  CLI: -O1(기본) · -O0 · --no-pass NAME · lowend opt</text>
+
+  <!-- Right: preserve_none calling convention -->
+  <rect x="584" y="20" width="316" height="232" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+  <text x="742" y="42" text-anchor="middle" font-size="10.8" font-weight="700" fill="#0c4a6e">preserve_none 내부 규약 (구현됨)</text>
+  <text x="742" y="57" text-anchor="middle" font-size="8.6" fill="#475569">선택 플래그: --preserve-none (꼬리 부름용)</text>
+
+  <g filter="url(#sh)"><rect x="602" y="74" width="134" height="52" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="669.0" y="89.6" text-anchor="middle" font-size="9.6" font-weight="700" fill="#92400e">export / cabi</text><text x="669.0" y="103.1" text-anchor="middle" font-size="8.2" fill="#475569">SysV 경계 보호</text><text x="669.0" y="115.6" text-anchor="middle" font-size="8.2" fill="#475569">r12..r15 저장 유지</text></g>
+  <g filter="url(#sh)"><rect x="752" y="74" width="132" height="52" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.4"/><text x="818.0" y="89.6" text-anchor="middle" font-size="9.6" font-weight="700" fill="#991b1b">symaddr 대상</text><text x="818.0" y="103.1" text-anchor="middle" font-size="8.2" fill="#475569">간접 부름(calli)</text><text x="818.0" y="115.6" text-anchor="middle" font-size="8.2" fill="#475569">PN 자동 제외</text></g>
+  <g filter="url(#sh)"><rect x="602" y="146" width="282" height="56" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="743.0" y="162.8" text-anchor="middle" font-size="9.6" font-weight="700" fill="#0c4a6e">내부 함수 (l_out.pn[s] == true)</text><text x="743.0" y="177.4" text-anchor="middle" font-size="8.1" fill="#475569">정수 인자 10개 레지스터 (rdi..r9, r12..r15)</text><text x="743.0" y="190.8" text-anchor="middle" font-size="8.1" fill="#475569">CALL_PN clobbers로 경계 호출자 자동 저장</text></g>
+
+  <line x1="669" y1="126" x2="669" y2="144" stroke="#d97706" stroke-width="1.4" marker-end="url(#arr-amber)"/>
+  <text x="698" y="139" font-size="7.7" font-weight="700" fill="#b45309">tailcall→PN 금지</text>
+
+  <rect x="602" y="216" width="282" height="26" rx="5" fill="#f0f9ff" stroke="#7dd3fc"/>
+  <text x="743" y="233" text-anchor="middle" font-size="8.4" fill="#0c4a6e">단일 진실원 l_out.pn[]을 lower · frame · test 공유</text>
+
+  <!-- Bottom: roadmap bar -->
+  <rect x="20" y="268" width="880" height="54" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="38" y="286" font-size="9.5" font-weight="700" fill="#334155">최적화 도입 로드맵 (단계별 검증: g_run 동일 + Z3 UNSAT + 멱등성 + 변이 3종 이상 + 벤치마크)</text>
+  <g filter="url(#sh)"><rect x="38" y="294" width="152" height="22" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="114.0" y="309.0" text-anchor="middle" font-size="8.6" font-weight="700" fill="#14532d">S1 벤치·Z3 TV (완료)</text></g>
+  <g filter="url(#sh)"><rect x="200" y="294" width="168" height="22" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="284.0" y="309.0" text-anchor="middle" font-size="8.6" font-weight="700" fill="#14532d">S2 g_pass·CLI·PN (완료)</text></g>
+  <g filter="url(#sh)"><rect x="378" y="294" width="178" height="22" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="467.0" y="309.0" text-anchor="middle" font-size="8.6" font-weight="700" fill="#14532d">S3 aegraph+mem (완료)</text></g>
+  <g filter="url(#sh)"><rect x="566" y="294" width="156" height="22" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="644.0" y="309.0" text-anchor="middle" font-size="8.6" font-weight="700" fill="#14532d">S4 선형스캔 품질 (완료)</text></g>
+  <g filter="url(#sh)"><rect x="732" y="294" width="154" height="22" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="809.0" y="309.0" text-anchor="middle" font-size="8.6" font-weight="700" fill="#14532d">S5 선택·배치·인라인 (완료)</text></g>
+</svg>
+      <figcaption>도해 9. g_pass 고정점 파이프라인, aegraph + 메모리 정리 상호작용 설계, preserve_none 안전 전파 및 도입 로드맵.</figcaption>
+    </figure>
+
+    <div class="math-box">
+      <div class="mt">수학적 이론 ⑤ · 합동 폐포(Congruence Closure), 고정점 멱등성 &amp; 호출 규약 전파</div>
+      <p><strong>합동 폐포(aegraph):</strong> RVSDG 영역 뼈대 위에서 순수 마디(<code>G_OPF_PURE</code>)를 해시 동치(hash-consing)로 관리합니다. 다음 합동 규칙과 생성 시 탐욕적 대수 단순화·범위 정교화를 통합하여 GVN·상수 폴딩·루프 불변식 이동·죽은 순수 마디 제거를 단일 패스 틀에서 수행합니다.</p>
+      <div class="eq">∀i.&nbsp; x<sub>i</sub> ≡ y<sub>i</sub> ⟹ f(x<sub>1</sub>,…,x<sub>k</sub>) ≡ f(y<sub>1</sub>,…,y<sub>k</sub>)</div>
+      <p><strong>패스 순서 불변성(Phase-Ordering) 및 멱등성:</strong> 메모리/슬롯 정리(<code>mem2reg</code>·<code>zfill</code> 제거·DSE)가 값 단순화를 열고, 값 단순화가 다시 죽은 저장 제거를 여는 상호 의존성은 고정점 반복으로 해소합니다. 모든 패스 묶음은 아래 멱등성 계약을 만족해야 합니다.</p>
+      <div class="eq">opt(opt(M)) = opt(M) &nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp; PN(f) = Internal(f) ∧ ¬AddrTaken(f) ∧ ∀g.(g →<sub>tail</sub> f ⇒ PN(g))</div>
+    </div>
+
+    <h3>최적화 구성 요소 실시간 현황</h3>
+    <table class="compact">
+      <thead><tr><th style="width:27%">구성 요소</th><th style="width:12%">상태</th><th>구현·설계 핵심</th></tr></thead>
+      <tbody><tr><td><strong>g_pass 고정점 파이프라인</strong></td><td><span class='status st-done'>구현됨</span></td><td><code>src/g_pass.{h,c}</code> — 상한 16라운드, 매 변경 후 <code>g_verify</code>, <code>--no-pass</code> 지원</td></tr><tr><td><strong>lowend 최적화 CLI</strong></td><td><span class='status st-done'>구현됨</span></td><td><code>opt</code>, <code>asm</code>/<code>build</code>의 <code>-O1</code>(기본)/<code>-O0</code>/<code>--no-pass</code>/<code>--drops</code></td></tr><tr><td><strong>preserve_none 내부 규약</strong></td><td><span class='status st-done'>구현됨</span></td><td>정수 인자 10개 레지스터, <code>l_out.pn</code> 단일 진실원, <code>symaddr</code>·꼬리부름 전파</td></tr><tr><td><strong>Z3 SMT 번역·증명서 검증기</strong></td><td><span class='status st-done'>구현됨</span></td><td><code>tests/gir_tv.py</code> — 규칙 증명 162건(<code>i1..i128</code>), <code>verify</code>/<code>check-certs</code></td></tr><tr><td><strong>aegraph 통합 순수 최적화</strong></td><td><span class='status st-done'>구현됨</span></td><td>RVSDG 영역 뼈대 + 순수 마디 합동 폐포·탐욕적 규칙·범위 정교화</td></tr><tr><td><strong>한 값만 받는 인자·결과 치우기(merge)</strong></td><td><span class='status st-done'>구현됨</span></td><td>바뀌지 않는 되풀이 인자, 모든 길이 같은 값을 내는 영역의 결과, 아무도 쓰지 않는 것을 지움. 상태 토큰은 건드리지 않음</td></tr><tr><td><strong>메모리/슬롯 정리(mem2reg·zfill·DSE)</strong></td><td><span class='status st-done'>구현됨</span></td><td><code>aegraph</code>와 고정점 반복 + 모양 회귀 시험(<code>opt(opt(M))=opt(M)</code>)</td></tr><tr><td><strong>아는 값 다시 읽지 않기(loads)</strong></td><td><span class='status st-done'>구현됨</span></td><td>이미 읽거나 쓴 자리의 읽기를 그 값으로 — 사이의 쓰기가 닿을 수 있는지는 <code>2^64</code> 바퀴 위의 거리와 슬롯의 노출로 판정, 갈래의 뒤와 반복의 앞에서 지움. <code>disjoint A B</code>로 서로 닿지 않는다고 적힌 <code>class</code>의 쓰기는 지우지 않음(거짓이면 <code>g_run</code>이 멈춤)</td></tr><tr><td><strong>상수로 나누기(divc)</strong></td><td><span class='status st-done'>구현됨</span></td><td>나누는 수가 상수(0과 <code>-1</code> 제외)인 <code>div</code>·<code>rem</code>을 곱셈의 윗자리와 밀기로. <code>i128</code>은 2의 거듭제곱만. 멈출 수 없으므로 두 검사도 함께 사라짐</td></tr><tr><td><strong>답을 아는 물음 건너뛰기(skip)</strong></td><td><span class='status st-done'>구현됨</span></td><td>영역을 나가는 길마다 지나온 <code>if</code>의 답과 내주는 상수를 모아, 다음 <code>if</code>의 답이 정해지면 그 뒤로 바로 감. 부호 있는 견줌과 없는 견줌을 구간으로 함께 셈. 트랩·읽기·쓰기·부름은 건너뛰지 않음</td></tr><tr><td><strong>정해진 갈래 잇기(short)</strong></td><td><span class='status st-done'>구현됨</span></td><td><code>a || b</code>, <code>a &amp;&amp; b</code>: 앞 <code>if</code>의 한 팔이 상수를 주어 뒤 <code>if</code>가 정해지면 참거짓을 만들지 않고 그 자리로 바로 감. 코드를 베끼지 않음. 다른 패스가 멈춘 뒤에만 실행</td></tr><tr><td><strong>작은 함수 펼치기(inline)</strong></td><td><span class='status st-done'>구현됨</span></td><td>다른 패스가 멈춘 뒤에만 실행 — 크기 판단이 패스 순서와 무관, 되부름 고리마다 하나는 남김, <code>return</code>은 <code>block</code>의 <code>exit</code>로</td></tr><tr><td><strong>명령 고르기 · 블록 배치 · 안 쓰는 함수 빼기</strong></td><td><span class='status st-done'>구현됨</span></td><td><code>-O1</code>의 뒤끝 최적화: <code>--no-pass isel</code>/<code>layout</code>/<code>unused</code>로 끔</td></tr><tr><td><strong>선형 스캔 배정기 품질 개선</strong></td><td><span class='status st-done'>구현됨</span></td><td>루프 가중치·코얼레싱 힌트·상수 재계산·온디맨드 스크래치·정책 함수 분리 및 <code>m_check</code> 다중 위치 추적</td></tr><tr><td><strong>걸리지 않는 검사 빼기(checks)</strong></td><td><span class='status st-done'>구현됨</span></td><td>조건이 상수 0이거나, 같은 조건을 이미 통과한 <code>trapif</code>가 지배하거나, 그 조건의 <code>if</code>에서 0인 쪽으로 온 자리의 <code>trapif</code>를 뺌. 뺀 것은 근거와 함께 <code>--drops FILE</code>에 <code>drop:</code> 줄로 적고, <code>gir_tv.py check-certs --drops</code>가 사라진 수와 견줌</td></tr><tr><td><strong>사실로 검사 빼기(fact)</strong></td><td><span class='status st-done'>구현됨</span></td><td>앞단이 증명서 번호와 함께 적은 구간(<code>2^w</code> 바퀴 위의 호)으로 비교가 늘 거짓인 <code>trapif</code>를 뺌. 쓴 증명서 번호를 <code>drop:</code> 줄에 적고, 다 쓴 사실은 <code>facts</code> 패스가 걷어냄(거짓이면 <code>g_run</code>이 멈춤)</td></tr></tbody>
+    </table>
+
+    <div class="two-col">
+      <div>
+        <h3>lowend 최적화 CLI 표면 (실시간 추출)</h3>
+        <pre>lowend check FILE...
+lowend fmt [--check] FILE
+lowend opt [-O0|-O1] [--no-pass NAME]... [--drops OUT] FILE [-o OUT.gir]
+lowend run [--steps N] FILE @F [ARG]...
+lowend asm [--target NAME] [-O0|-O1] [--no-pass NAME]... [--drops OUT] [--preserve-none] FILE [-o OUT.s]
+lowend build [--target NAME] [--libc FILE|none] [-O0|-O1] [--no-pass NAME]... [--drops OUT] [--preserve-none] FILE [@F] -o EXE [OBJECT]...
+lowend --version</pre>
+      </div>
+      <div>
+        <div class="callout warn" style="margin-top:20px">
+          <strong>패스 안전 규율:</strong>
+          <ul style="margin-bottom:0">
+            <li>C 컴파일러 대비 속도는 참고 지표이며 통과 기준이 아닙니다.</li>
+            <li>증명서(<code>drop:</code>) 없이 <code>trapif</code>/<code>div</code>/<code>fcvt</code> 검사를 제거하지 않습니다.</li>
+            <li>종료하지 않을 수 있는 <code>loop</code>는 결과가 미사용이어도 제거하지 않습니다.</li>
+            <li>상태 토큰(<code>st</code>)을 통과하는 마디는 순수 연산처럼 합치거나 이동하지 않습니다.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7장 -->
+  <section id="s7" class="page-break">
+    <h2><span class="sec-no">07</span>형식 검증(Z3 SMT)과 4중 독립 신뢰 사슬</h2>
+    <p>최적화 컴파일러에서 가장 위험한 결함은 “틀린 변환을 했는데 우연히 테스트를 통과하는 오최적화(miscompilation)”입니다. <code>lowend</code>는 이를 막기 위해 내장 구조 검증기, 외부 독립 Z3 SMT 번역 검증기, 3-way 실행 차등 오라클, 변이 시험의 4중 신뢰 사슬을 구축했습니다.</p>
+
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 264" width="100%" role="img" aria-label="4중 독립 신뢰 사슬">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="252" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="24" y="29" font-size="11" font-weight="700" fill="#0f172a">4중 독립 검증·신뢰 사슬 (내부 버그가 자기 검사를 통과하지 못하도록 계층 분리)</text>
+
+  <g filter="url(#sh)"><rect x="24" y="54" width="198" height="128" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="123.0" y="92.4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#92400e">① 내장 구조 검증기</text><text x="123.0" y="125.7" text-anchor="middle" font-size="8.8" fill="#475569">컴파일 경로 상시 강제</text><text x="123.0" y="156.4" text-anchor="middle" font-size="8.8" fill="#475569">g_verify (41) · m_verify (12)</text></g>
+  <text x="123" y="169" text-anchor="middle" font-size="8.4" font-weight="700" fill="#b45309">+ m_check (6규칙 독립 추상해석)</text>
+
+  <g filter="url(#sh)"><rect x="248" y="54" width="204" height="128" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="350.0" y="92.4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#4c1d95">② Z3 SMT 번역 검증</text><text x="350.0" y="125.7" text-anchor="middle" font-size="8.8" fill="#475569">tests/gir_tv.py (외부 분리)</text><text x="350.0" y="156.4" text-anchor="middle" font-size="8.8" fill="#475569">규칙 162증명 (i1..i128 전 폭)</text></g>
+  <text x="350" y="169" text-anchor="middle" font-size="8.4" font-weight="700" fill="#5b21b6">UNSAT = 증명 / SAT = 반례</text>
+
+  <g filter="url(#sh)"><rect x="478" y="54" width="204" height="128" rx="7" fill="#ecfeff" stroke="#0891b2" stroke-width="1.4"/><text x="580.0" y="92.4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#155e75">③ 3-way 차등 오라클</text><text x="580.0" y="125.7" text-anchor="middle" font-size="8.8" fill="#475569">g_run ≡ m_sim ≡ x86-64 CPU</text><text x="580.0" y="156.4" text-anchor="middle" font-size="8.8" fill="#475569">GNU/LLVM 어셈블러·링커 4조합</text></g>
+  <text x="580" y="169" text-anchor="middle" font-size="8.4" font-weight="700" fill="#0e7490">퍼저 g_gen + mini 40개 프로그램</text>
+
+  <g filter="url(#sh)"><rect x="708" y="54" width="188" height="128" rx="7" fill="#fff1f2" stroke="#be123c" stroke-width="1.4"/><text x="802.0" y="92.4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#881337">④ 변이 시험 (Mutants)</text><text x="802.0" y="125.7" text-anchor="middle" font-size="8.8" fill="#475569">tests/mutants.sh</text><text x="802.0" y="156.4" text-anchor="middle" font-size="8.8" fill="#475569">총 224개 의도적 결함</text></g>
+  <text x="802" y="169" text-anchor="middle" font-size="8.4" font-weight="700" fill="#9f1239">검사가 실제로 실패하는지 검증</text>
+
+  <line x1="222" y1="118" x2="246" y2="118" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="452" y1="118" x2="476" y2="118" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="682" y1="118" x2="706" y2="118" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <!-- Guarantee footer -->
+  <rect x="24" y="200" width="872" height="44" rx="7" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="460" y="218" text-anchor="middle" font-size="9.3" font-weight="700" fill="#0f172a">신뢰 경계 원칙</text>
+  <text x="460" y="234" text-anchor="middle" font-size="8.6" fill="#475569">Z3 검증기는 liblowend.a에 절대 링크하지 않음 · drop: 증명서 없이 트랩 검사 제거 금지 · 모든 신규 패스는 4개 계층을 통과해야 통합</text>
+</svg>
+      <figcaption>도해 10. lowend 4중 독립 신뢰 사슬 — 구조 불변식, SMT 수학 증명, 실제 실행 동치, 검사 유효성 변이 검증.</figcaption>
+    </figure>
+
+    <div class="math-box">
+      <div class="mt">수학적 이론 ⑥ · QF_ABV SMT 동치 검증식 &amp; 증명 휴대 코드(Proof-Carrying Removal)</div>
+      <p><code>tests/gir_tv.py</code>는 최적화 전 모듈 <code>M<sub>1</sub></code>과 후 모듈 <code>M<sub>2</sub></code>를 비트벡터·배열 이론(<strong>QF_ABV</strong>)의 기호 상태로 인코딩합니다. 임의의 입력 <strong>x</strong> = (x<sub>1</sub>,…,x<sub>n</sub>)와 초기 메모리 <code>μ<sub>0</sub></code>에 대해 두 함수의 관측 가능한 동작(트랩 발생 여부, 반환값, 호출자 가시 메모리)이 <em>다를 수 있는지</em> 질의합니다.</p>
+      <div class="eq">Φ ≡ (trap<sub>1</sub> ↔ trap<sub>2</sub>) ∧ (¬trap<sub>1</sub> → (ret<sub>1</sub> = ret<sub>2</sub> ∧ μ<sub>1</sub> = μ<sub>2</sub>))</div>
+      <div class="eq">Solver.check(¬Φ) = UNSAT ⟹ 전 입력에 대한 수학적 동치 증명 (SAT ⟹ 구체 반례 모델 추출)</div>
+      <p>대수 규칙 증명(<code>check-rules</code>)은 <code>i1, i8, i16, i32, i64, i128</code> 전 폭에서 <code>lhs ≠ rhs</code>의 UNSAT을 증명합니다(예: 현재 <code>27</code>개 규칙 × 6폭 = <strong>162건</strong>). 거짓 규칙(예: <code>sdiv(x, 2) = ashr(x, 1)</code>)은 음수 홀수 반례로 즉시 반박됩니다.</p>
+    </div>
+
+    <div class="two-col">
+      <div>
+        <h3>Z3 전 폭 증명 대상 규칙 (27종)</h3>
+        <p><code>add_zero</code>, <code>sub_zero</code>, <code>sub_self</code>, <code>mul_zero</code>, <code>mul_one</code>, <code>mul_two_shl</code>, <code>and_zero</code>, <code>and_allones</code>, <code>and_self</code>, <code>or_zero</code>, <code>or_allones</code>, <code>or_self</code>, <code>xor_zero</code>, <code>xor_self</code>, <code>add_comm</code>, <code>mul_comm</code>, <code>shl_zero</code>, <code>shr_u_zero</code>, <code>shr_s_zero</code>, <code>rotl_zero</code>, <code>zero_shl</code>, <code>zero_shr_u</code>, <code>zero_shr_s</code>, <code>zero_rotl</code>, <code>icmp_eq_self</code>, <code>icmp_ne_self</code>, <code>select_same</code></p>
+      </div>
+      <div>
+        <h3>변이 시험 집계 (tests/mutants.sh)</h3>
+        <ul>
+          <li>개별 기능 변이 (<code>expect_fail</code>): <strong>170종</strong></li>
+          <li>컴파일 오류 포착 (<code>expect_build_fail</code>): <strong>1종</strong></li>
+          <li><code>G_VRULES</code> 규칙 끄기 변이: <strong>41종</strong></li>
+          <li><code>M_VRULES</code> 규칙 끄기 변이: <strong>12종</strong></li>
+          <li><strong>합계: 224종</strong> (매 변이가 실제 실패로 포착되어야 통과)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8장 -->
+  <section id="s8" class="page-break">
+    <h2><span class="sec-no">08</span>전체 번역 절차와 바깥과의 상호작용</h2>
+    <p>앞 장들은 부품을 하나씩 보았습니다. 이 장은 그 부품이 <strong>어떤 차례로</strong> 이어지는지, 그리고 lowend의 앞(앞단)과 뒤(어셈블러 · 링커 · 런타임)에서 무엇이 오가는지를 봅니다.</p>
+    <h3>번역 절차</h3>
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 486" width="100%" role="img" aria-label="lowend build의 번역 절차">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="474" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <rect x="18" y="18" width="884" height="98" rx="9" fill="#ffffff" stroke="#93c5fd"/>
+  <text x="32" y="35" text-anchor="start" font-size="9.6" font-weight="700" fill="#1e3a8a">모듈 전체에 한 번 — G-IR</text>
+  <g filter="url(#sh)"><rect x="38" y="48" width="150" height="52" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="113.0" y="63.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e3a8a">읽기 g_parse</text><text x="113.0" y="77.1" text-anchor="middle" font-size="8.2" fill="#475569">글 → 모듈</text><text x="113.0" y="89.6" text-anchor="middle" font-size="8.2" fill="#475569">오류는 줄:칸으로 모두 보고</text></g>
+  <g filter="url(#sh)"><rect x="226" y="48" width="150" height="52" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="301.0" y="63.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#92400e">검사 g_verify</text><text x="301.0" y="77.1" text-anchor="middle" font-size="8.2" fill="#475569">규칙 41개</text><text x="301.0" y="89.6" text-anchor="middle" font-size="8.2" fill="#475569">하나라도 어기면 멈춤</text></g>
+  <g filter="url(#sh)"><rect x="414" y="48" width="250" height="52" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="539.0" y="63.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e3a8a">최적화 g_pass</text><text x="539.0" y="77.1" text-anchor="middle" font-size="8.2" fill="#475569">merge → aegraph → mem → loads → checks → divc → inline → skip → short → facts</text><text x="539.0" y="89.6" text-anchor="middle" font-size="8.2" fill="#475569">바뀐 것이 없을 때까지 · 바꿀 때마다 g_verify</text></g>
+  <g filter="url(#sh)"><rect x="702" y="48" width="184" height="52" rx="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.4"/><text x="794.0" y="63.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e3a8a">진입 함수 g_entry</text><text x="794.0" y="77.1" text-anchor="middle" font-size="8.2" fill="#475569">build만: 인자를 읽어 @F를 부름</text><text x="794.0" y="89.6" text-anchor="middle" font-size="8.2" fill="#475569">더한 뒤 다시 g_verify</text></g>
+  <line x1="188" y1="74" x2="224" y2="74" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="376" y1="74" x2="412" y2="74" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="664" y1="74" x2="700" y2="74" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <circle cx="38" cy="48" r="8" fill="#1e3a8a"/><text x="38" y="51.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">1</text><circle cx="226" cy="48" r="8" fill="#1e3a8a"/><text x="226" y="51.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">2</text><circle cx="414" cy="48" r="8" fill="#1e3a8a"/><text x="414" y="51.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">3</text><circle cx="702" cy="48" r="8" fill="#1e3a8a"/><text x="702" y="51.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">4</text>
+
+  <path d="M 794 100 L 794 128 L 113 128 L 113 158" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="460" y="124" text-anchor="middle" font-size="8.4" font-weight="400" fill="#475569">쓰이지 않는 함수는 여기서 빠진다 (export와 진입 함수에서 닿는 것만)</text>
+
+  <rect x="18" y="136" width="884" height="184" rx="9" fill="#ffffff" stroke="#7dd3fc"/>
+  <text x="886" y="152" text-anchor="end" font-size="9.6" font-weight="700" fill="#0c4a6e">함수마다 되풀이 — M-IR</text>
+  <g filter="url(#sh)"><rect x="38" y="160" width="150" height="52" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="113.0" y="175.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0c4a6e">하강 l_x64</text><text x="113.0" y="189.1" text-anchor="middle" font-size="8.2" fill="#475569">영역 → 블록 · 명령 고르기</text><text x="113.0" y="201.6" text-anchor="middle" font-size="8.2" fill="#475569">가상 레지스터를 씀</text></g>
+  <g filter="url(#sh)"><rect x="226" y="160" width="150" height="52" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="301.0" y="175.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#92400e">검사 m_verify</text><text x="301.0" y="189.1" text-anchor="middle" font-size="8.2" fill="#475569">규칙 12개</text><text x="301.0" y="201.6" text-anchor="middle" font-size="8.2" fill="#475569">내린 코드의 꼴</text></g>
+  <g filter="url(#sh)"><rect x="414" y="160" width="150" height="52" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="489.0" y="175.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">수명 m_live</text><text x="489.0" y="189.1" text-anchor="middle" font-size="8.2" fill="#475569">값이 살아 있는 구간</text><text x="489.0" y="201.6" text-anchor="middle" font-size="8.2" fill="#475569">고정점 계산</text></g>
+  <g filter="url(#sh)"><rect x="602" y="160" width="150" height="52" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="677.0" y="175.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">배정 m_scan</text><text x="677.0" y="189.1" text-anchor="middle" font-size="8.2" fill="#475569">가상 → 실제 레지스터</text><text x="677.0" y="201.6" text-anchor="middle" font-size="8.2" fill="#475569">모자라면 스택 칸</text></g>
+  <g filter="url(#sh)"><rect x="602" y="252" width="150" height="52" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="677.0" y="267.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#92400e">검사 m_check</text><text x="677.0" y="281.1" text-anchor="middle" font-size="8.2" fill="#475569">규칙 6개 · 배정기와 별개</text><text x="677.0" y="293.6" text-anchor="middle" font-size="8.2" fill="#475569">값이 제자리에 있는가</text></g>
+  <g filter="url(#sh)"><rect x="414" y="252" width="150" height="52" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="489.0" y="267.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0c4a6e">틀 l_x64_frame</text><text x="489.0" y="281.1" text-anchor="middle" font-size="8.2" fill="#475569">스택 칸의 실제 주소</text><text x="489.0" y="293.6" text-anchor="middle" font-size="8.2" fill="#475569">진입 · 정리 코드</text></g>
+  <g filter="url(#sh)"><rect x="226" y="252" width="150" height="52" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="301.0" y="267.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0c4a6e">배치 l_layout</text><text x="301.0" y="281.1" text-anchor="middle" font-size="8.2" fill="#475569">블록 순서 · 분기 뒤집기</text><text x="301.0" y="293.6" text-anchor="middle" font-size="8.2" fill="#475569">-O1에서만</text></g>
+  <g filter="url(#sh)"><rect x="38" y="252" width="150" height="52" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="113.0" y="267.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0c4a6e">글 l_asm</text><text x="113.0" y="281.1" text-anchor="middle" font-size="8.2" fill="#475569">AT&amp;T 문법의 .s</text><text x="113.0" y="293.6" text-anchor="middle" font-size="8.2" fill="#475569">같은 입력 → 같은 바이트</text></g>
+  <line x1="188" y1="186" x2="224" y2="186" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="376" y1="186" x2="412" y2="186" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="564" y1="186" x2="600" y2="186" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="677" y1="212" x2="677" y2="250" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="602" y1="278" x2="566" y2="278" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="414" y1="278" x2="378" y2="278" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="226" y1="278" x2="190" y2="278" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <circle cx="38" cy="160" r="8" fill="#1e3a8a"/><text x="38" y="163.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">5</text><circle cx="226" cy="160" r="8" fill="#1e3a8a"/><text x="226" y="163.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">6</text><circle cx="414" cy="160" r="8" fill="#1e3a8a"/><text x="414" y="163.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">7</text><circle cx="602" cy="160" r="8" fill="#1e3a8a"/><text x="602" y="163.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">8</text><circle cx="602" cy="252" r="8" fill="#1e3a8a"/><text x="602" y="255.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">9</text><circle cx="414" cy="252" r="8" fill="#1e3a8a"/><text x="414" y="255.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">10</text><circle cx="226" cy="252" r="8" fill="#1e3a8a"/><text x="226" y="255.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">11</text><circle cx="38" cy="252" r="8" fill="#1e3a8a"/><text x="38" y="255.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">12</text>
+  <text x="768" y="270" text-anchor="start" font-size="8.6" font-weight="700" fill="#92400e">배정이 틀리면</text>
+  <text x="768" y="283" text-anchor="start" font-size="8.4" font-weight="400" fill="#92400e">글을 내지 않고 멈춘다.</text>
+  <text x="768" y="296" text-anchor="start" font-size="8.4" font-weight="400" fill="#92400e">검사 없이는 어떤 배정도</text>
+  <text x="768" y="309" text-anchor="start" font-size="8.4" font-weight="400" fill="#92400e">글이 되지 못한다.</text>
+
+  <line x1="113" y1="304" x2="113" y2="348" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <rect x="18" y="330" width="884" height="84" rx="9" fill="none" stroke="#94a3b8"/>
+  <text x="886" y="346" text-anchor="end" font-size="9.6" font-weight="700" fill="#0f172a">바깥 도구 (build만)</text>
+  <g filter="url(#sh)"><rect x="38" y="350" width="150" height="52" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="113.0" y="365.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0f172a">어셈블러</text><text x="113.0" y="379.1" text-anchor="middle" font-size="8.2" fill="#475569">as 또는 llvm-mc</text><text x="113.0" y="391.6" text-anchor="middle" font-size="8.2" fill="#475569">.s → .o</text></g>
+  <g filter="url(#sh)"><rect x="226" y="350" width="150" height="52" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="301.0" y="365.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0f172a">링커</text><text x="301.0" y="379.1" text-anchor="middle" font-size="8.2" fill="#475569">ld 또는 ld.lld</text><text x="301.0" y="391.6" text-anchor="middle" font-size="8.2" fill="#475569">.o + 바닥(src/rt) + libc</text></g>
+  <g filter="url(#sh)"><rect x="414" y="350" width="150" height="52" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="489.0" y="365.6" text-anchor="middle" font-size="10.2" font-weight="700" fill="#14532d">실행 파일</text><text x="489.0" y="379.1" text-anchor="middle" font-size="8.2" fill="#475569">위치 독립(PIE)</text><text x="489.0" y="391.6" text-anchor="middle" font-size="8.2" fill="#475569">답은 lowend run과 같다</text></g>
+  <line x1="188" y1="376" x2="224" y2="376" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="376" y1="376" x2="412" y2="376" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <circle cx="38" cy="350" r="8" fill="#1e3a8a"/><text x="38" y="353.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">13</text><circle cx="226" cy="350" r="8" fill="#1e3a8a"/><text x="226" y="353.2" text-anchor="middle" font-size="8.8" font-weight="700" fill="#ffffff">14</text>
+  <text x="584" y="372" text-anchor="start" font-size="8.6" font-weight="400" fill="#475569">lowend asm은 12에서 끝나고,</text>
+  <text x="584" y="385" text-anchor="start" font-size="8.6" font-weight="400" fill="#475569">lowend opt는 3에서, lowend check는 2에서 끝난다.</text>
+
+  <rect x="18" y="424" width="884" height="46" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-dasharray="5 3"/>
+  <text x="34" y="442" text-anchor="start" font-size="9.4" font-weight="700" fill="#991b1b">멈추는 법</text>
+  <text x="96" y="442" text-anchor="start" font-size="8.6" font-weight="400" fill="#7f1d1d">입력의 잘못과 아직 못 내리는 꼴은 «파일: @함수: 까닭»을 적고 1로 끝난다. 쓰는 법이 틀리면 2, 바깥 도구가 없거나 실패하면 4.</text>
+  <text x="96" y="457" text-anchor="start" font-size="8.6" font-weight="400" fill="#7f1d1d">2번 검사를 지난 모듈이 뒤의 검사(3 · 6 · 9)에서 걸리면 lowend의 결함이다. 그때도 틀린 코드를 내지 않고 그렇게 말하며 멈춘다.</text>
+</svg>
+      <figcaption>도해 11. <code>lowend build</code>의 열네 단계. 노란 상자는 검문소로, 앞 단계의 결과를 따로 검사한다.</figcaption>
+    </figure>
+    <h3>함수 하나를 따라가기</h3>
+    <p>배열의 원소를 제곱해 더하는 함수입니다. 세 칸 모두 도구의 실제 출력이며, 시험이 이 출력을 지킵니다(<code>tests/golden/walk.*</code>).</p>
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 372" width="100%" role="img" aria-label="제곱의 합 함수가 거치는 모습">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="360" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="18" y="18" width="312" height="338" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.4"/><text x="30" y="35" text-anchor="start" font-size="10" font-weight="700" fill="#1d4ed8">① 앞단이 준 G-IR</text><text x="30" y="48" text-anchor="start" font-size="8.2" font-weight="400" fill="#64748b">작은 함수 @square를 반복문에서 부른다</text>
+  <text x="30" y="62.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">func @square(%0: i64, $1) -&gt; (i64, st) {</text><text x="30" y="72.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">  %2: i64 = mul %0, %0</text><text x="30" y="82.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  return %2, $1</text><text x="30" y="93.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">}</text><text x="30" y="103.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a"></text><text x="30" y="114.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">func @sum(%0: ptr, %1: i64, $2) -&gt; (i64, st) export {</text><text x="30" y="124.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %3: i64 = const 0</text><text x="30" y="134.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %4: i64 = const 1</text><text x="30" y="145.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %5: i64 = const 8</text><text x="30" y="155.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %6: i64, $7 = loop (%8: i64 = %3, %9: i64 = %3, $10 = $2) {</text><text x="30" y="166.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %11: i1 = icmp.sge %8, %1</text><text x="30" y="176.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    if %11 {</text><text x="30" y="186.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">      exit 1, %9, $10</text><text x="30" y="197.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    } else {</text><text x="30" y="207.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">      yield</text><text x="30" y="218.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    }</text><text x="30" y="228.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">    %12: i64 = mul %8, %5</text><text x="30" y="238.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %13: ptr = ptradd %0, %12</text><text x="30" y="249.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %14: i64, $15 = load %13, $10 align=8</text><text x="30" y="259.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">    %16: i64, $17 = call @square(%14, $15)</text><text x="30" y="270.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %18: i64 = add %9, %16</text><text x="30" y="280.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %19: i64 = add %8, %4</text><text x="30" y="290.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    next %19, %18, $17</text><text x="30" y="301.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  }</text><text x="30" y="311.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  return %6, $7</text><text x="30" y="322.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">}</text>
+  <rect x="352" y="18" width="306" height="338" rx="8" fill="#ffffff" stroke="#6d28d9" stroke-width="1.4"/><text x="364" y="35" text-anchor="start" font-size="10" font-weight="700" fill="#6d28d9">② -O1 최적화 뒤의 G-IR</text><text x="364" y="48" text-anchor="start" font-size="8.2" font-weight="400" fill="#64748b">부름이 사라지고, 8 곱하기는 왼쪽으로 3칸 밀기가 된다</text>
+  <text x="364" y="62.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">func @sum(%0: ptr, %1: i64, $2) -&gt; (i64, st) export {</text><text x="364" y="72.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %3: i64 = const 0</text><text x="364" y="82.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %4: i64 = const 3</text><text x="364" y="93.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %5: i64 = const 1</text><text x="364" y="103.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  %6: i64, $7 = loop (%8: i64 = %3, %9: i64 = %3, $10 = $2) {</text><text x="364" y="114.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %11: i1 = icmp.sge %8, %1</text><text x="364" y="124.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    if %11 {</text><text x="364" y="134.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">      exit 1, %9, $10</text><text x="364" y="145.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    } else {</text><text x="364" y="155.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">      yield</text><text x="364" y="166.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    }</text><text x="364" y="176.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">    %12: i64 = shl %8, %4</text><text x="364" y="186.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %13: ptr = ptradd %0, %12</text><text x="364" y="197.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %14: i64, $15 = load %13, $10 align=8</text><text x="364" y="207.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">    %16: i64 = mul %14, %14</text><text x="364" y="218.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %17: i64 = add %9, %16</text><text x="364" y="228.4" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    %18: i64 = add %8, %5</text><text x="364" y="238.8" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    next %18, %17, $15</text><text x="364" y="249.2" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  }</text><text x="364" y="259.6" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">  return %6, $7</text><text x="364" y="270.0" font-size="7.6" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">}</text>
+  <rect x="680" y="18" width="222" height="338" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/><text x="692" y="35" text-anchor="start" font-size="10" font-weight="700" fill="#0f766e">③ x86-64 어셈블리</text><text x="692" y="48" text-anchor="start" font-size="8.2" font-weight="400" fill="#64748b">지시어를 뺀 명령만</text>
+  <text x="692" y="62.0" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">sum:</text><text x="692" y="72.9" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">.L1_0:</text><text x="692" y="83.8" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    pushq %rbp</text><text x="692" y="94.7" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    movq %rsp, %rbp</text><text x="692" y="105.6" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    movq $0, %rax</text><text x="692" y="116.5" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    movq %rax, %rdx</text><text x="692" y="127.4" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    jmp .L1_1</text><text x="692" y="138.3" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">.L1_5:</text><text x="692" y="149.2" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">    movq (%rdi,%rax,8), %rcx</text><text x="692" y="160.1" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">    imulq %rcx, %rcx</text><text x="692" y="171.0" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    addq %rcx, %rdx</text><text x="692" y="181.9" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    addq $1, %rax</text><text x="692" y="192.8" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">.L1_1:</text><text x="692" y="203.7" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    cmpq %rsi, %rax</text><text x="692" y="214.6" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" font-weight="700" fill="#b91c1c">    jl .L1_5</text><text x="692" y="225.5" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">.L1_2:</text><text x="692" y="236.4" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    movq %rdx, %rax</text><text x="692" y="247.3" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">.L1_4:</text><text x="692" y="258.2" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    movq %rbp, %rsp</text><text x="692" y="269.1" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    popq %rbp</text><text x="692" y="280.0" font-size="8.2" xml:space="preserve" style="font-family:'D2Coding','DejaVu Sans Mono',monospace;white-space:pre" fill="#0f172a">    ret</text>
+  <line x1="331" y1="190" x2="350" y2="190" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><line x1="659" y1="190" x2="678" y2="190" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="692" y="304" text-anchor="start" font-size="8.4" font-weight="400" fill="#475569">주소 계산(밀기 · 더하기)은</text>
+  <text x="692" y="316" text-anchor="start" font-size="8.4" font-weight="400" fill="#475569">(%rdi,%rax,8) 하나로 접혔고,</text>
+  <text x="692" y="328" text-anchor="start" font-size="8.4" font-weight="400" fill="#475569">검사가 몸 뒤로 가서</text>
+  <text x="692" y="340" text-anchor="start" font-size="8.4" font-weight="400" fill="#475569">한 바퀴에 분기가 하나다.</text>
+</svg>
+      <figcaption>도해 12. 앞단이 준 G-IR, 최적화 뒤의 G-IR, x86-64 명령. 붉은 줄이 서로 이어지는 곳이다.</figcaption>
+    </figure>
+    <h3>앞단과의 경계: Lowent와 lowend</h3>
+    <p>lowend의 첫 손님은 Lowent 컴파일러입니다. 둘은 한 줄의 경계를 두고 일을 나눕니다. Lowent는 언어를 알고 기계를 모르며, lowend는 기계를 알고 언어를 모릅니다.</p>
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 424" width="100%" role="img" aria-label="Lowent와 lowend의 상호작용">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="412" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <rect x="18" y="18" width="270" height="312" rx="9" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="153" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">앞단: Lowent 컴파일러</text>
+  <text x="153" y="51" text-anchor="middle" font-size="8.8" font-weight="400" fill="#64748b">언어를 아는 쪽</text>
+  <g filter="url(#sh)"><rect x="34" y="62" width="238" height="40" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="153.0" y="78.8" text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">언어의 뜻</text><text x="153.0" y="90.8" text-anchor="middle" font-size="8.4" fill="#475569">문법 · 타입 · 소유권 · 오류 메시지</text></g>
+  <g filter="url(#sh)"><rect x="34" y="114" width="238" height="40" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="153.0" y="130.8" text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">언어의 값을 G-IR 값으로</text><text x="153.0" y="142.8" text-anchor="middle" font-size="8.4" fill="#475569">슬라이스 = 주소 + 길이, 레코드 = slot</text></g>
+  <g filter="url(#sh)"><rect x="34" y="166" width="238" height="40" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="153.0" y="182.8" text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">언어의 검사를 trapif로</text><text x="153.0" y="194.8" text-anchor="middle" font-size="8.4" fill="#475569">경계 · 넘침 · 부름 깊이 · 스택 예산</text></g>
+  <g filter="url(#sh)"><rect x="34" y="218" width="238" height="40" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/><text x="153.0" y="234.8" text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">트랩 표</text><text x="153.0" y="246.8" text-anchor="middle" font-size="8.4" fill="#475569">부호 · 글 · 종료 값을 앞단이 정한다</text></g>
+  <g filter="url(#sh)"><rect x="34" y="276" width="238" height="40" rx="7" fill="#fce7f3" stroke="#be185d" stroke-width="1.4"/><text x="153.0" y="292.8" text-anchor="middle" font-size="10" font-weight="700" fill="#831843">Lowent 런타임</text><text x="153.0" y="304.8" text-anchor="middle" font-size="8.4" fill="#475569">_start · __lw_trap · 언어의 도우미 함수</text></g>
+
+  <line x1="460" y1="18" x2="460" y2="330" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="7 4"/>
+  <rect x="380" y="14" width="160" height="20" rx="10" fill="#fef2f2" stroke="#dc2626"/>
+  <text x="460" y="28" text-anchor="middle" font-size="8.6" font-weight="700" fill="#991b1b">경계: 오른쪽은 언어를 모른다</text>
+
+  <rect x="632" y="18" width="270" height="312" rx="9" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+  <text x="767" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">뒤끝: lowend</text>
+  <text x="767" y="51" text-anchor="middle" font-size="8.8" font-weight="400" fill="#64748b">기계를 아는 쪽</text>
+  <g filter="url(#sh)"><rect x="648" y="62" width="238" height="40" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="767.0" y="78.8" text-anchor="middle" font-size="10" font-weight="700" fill="#92400e">g_parse · g_verify</text><text x="767.0" y="90.8" text-anchor="middle" font-size="8.4" fill="#475569">받은 것을 믿지 않고 모두 검사</text></g>
+  <g filter="url(#sh)"><rect x="648" y="114" width="238" height="40" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="767.0" y="130.8" text-anchor="middle" font-size="10" font-weight="700" fill="#14532d">g_run</text><text x="767.0" y="142.8" text-anchor="middle" font-size="8.4" fill="#475569">같은 모듈을 해석해 기준 답을 낸다</text></g>
+  <g filter="url(#sh)"><rect x="648" y="166" width="238" height="40" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="767.0" y="182.8" text-anchor="middle" font-size="10" font-weight="700" fill="#0c4a6e">g_pass · l_x64 · m_scan</text><text x="767.0" y="194.8" text-anchor="middle" font-size="8.4" fill="#475569">최적화 · 명령 고르기 · 배정</text></g>
+  <g filter="url(#sh)"><rect x="648" y="218" width="238" height="40" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="767.0" y="234.8" text-anchor="middle" font-size="10" font-weight="700" fill="#0c4a6e">l_asm</text><text x="767.0" y="246.8" text-anchor="middle" font-size="8.4" fill="#475569">트랩 기록을 읽기 전용 자료로 적는다</text></g>
+  <g filter="url(#sh)"><rect x="648" y="276" width="238" height="40" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="767.0" y="292.8" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">o_tool</text><text x="767.0" y="304.8" text-anchor="middle" font-size="8.4" fill="#475569">런타임의 .o를 함께 링크한다</text></g>
+
+  <line x1="290" y1="82" x2="630" y2="82" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#arr-blue)"/><text x="374" y="76" text-anchor="middle" font-size="9" font-weight="700" fill="#1d4ed8">G-IR 모듈: .gir 글</text>
+  <line x1="630" y1="108" x2="290" y2="108" stroke="#b91c1c" stroke-width="1.5" marker-end="url(#arr-red)"/><text x="550" y="102" text-anchor="middle" font-size="9" font-weight="700" fill="#b91c1c">거절: 줄:칸과 까닭</text>
+  <line x1="630" y1="134" x2="290" y2="134" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)"/><text x="550" y="128" text-anchor="middle" font-size="9" font-weight="700" fill="#0f766e">기준 답 (lowend run)</text>
+  <line x1="290" y1="186" x2="630" y2="186" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#arr-blue)"/><text x="374" y="180" text-anchor="middle" font-size="9" font-weight="700" fill="#1d4ed8">export · cabi · byval · sret</text>
+  <line x1="630" y1="212" x2="290" y2="212" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)"/><text x="550" y="206" text-anchor="middle" font-size="9" font-weight="700" fill="#0f766e">.s 글 또는 실행 파일</text>
+  <line x1="630" y1="246" x2="290" y2="246" stroke="#b45309" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arr-amber)"/><text x="550" y="240" text-anchor="middle" font-size="9" font-weight="700" fill="#b45309">실행 중: __lw_trap(기록)</text>
+  <line x1="290" y1="296" x2="630" y2="296" stroke="#1d4ed8" stroke-width="1.5" marker-end="url(#arr-blue)"/><text x="374" y="290" text-anchor="middle" font-size="9" font-weight="700" fill="#1d4ed8">런타임 .o</text>
+
+  <rect x="18" y="342" width="884" height="66" rx="8" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="34" y="359" text-anchor="start" font-size="9.4" font-weight="700" fill="#166534">지금</text>
+  <text x="76" y="359" text-anchor="start" font-size="8.7" font-weight="400" fill="#334155">오가는 것은 .gir 글과 lowend 명령이다. 이 경계는 Lowent가 아닌 시험용 앞단(tests/mini/)과 무작위 생성기가 늘 지나다니며 지킨다.</text>
+  <text x="34" y="378" text-anchor="start" font-size="9.4" font-weight="700" fill="#5b21b6">예정</text>
+  <text x="76" y="378" text-anchor="start" font-size="8.7" font-weight="400" fill="#334155">Lowent의 실제 연결, Lowent의 다른 실행 방식들과 답을 맞대는 시험.</text>
+  <text x="34" y="397" text-anchor="start" font-size="9.4" font-weight="700" fill="#92400e">약속</text>
+  <text x="76" y="397" text-anchor="start" font-size="8.7" font-weight="400" fill="#334155">검사를 넣는 것은 앞단의 몫이고, 넣은 검사를 근거 없이 지우지 않는 것은 뒤끝의 몫이다.</text>
+</svg>
+      <figcaption>도해 13. 경계를 건너는 것들. 파랑은 앞단이 주는 것, 초록은 lowend가 돌려주는 것, 빨강은 거절, 주황 점선은 실행 중의 부름이다.</figcaption>
+    </figure>
+    <h3>어셈블러 · 링커 · 로더 · 런타임</h3>
+    <p>lowend는 기계어 바이트를 직접 쓰지 않습니다. 어셈블리 글까지가 lowend의 일이고, 목적 파일은 어셈블러가, 실행 파일은 링커가 만듭니다. C 컴파일러는 부르지 않습니다.</p>
+    <figure class="diagram-card">
+      <svg viewBox="0 0 920 498" width="100%" role="img" aria-label="lowend와 어셈블러, 링커, 로더, 런타임의 상호작용">
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9"/>
+    </marker>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="908" height="486" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="14" y="54" width="892" height="200" rx="8" fill="#eff6ff" opacity="0.55"/>
+  <rect x="14" y="260" width="892" height="168" rx="8" fill="#f0fdf4" opacity="0.6"/>
+  <g filter="url(#sh)"><rect x="24.0" y="18" width="132" height="30" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/><text x="90.0" y="37.0" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">lowend (o_tool)</text></g><line x1="90" y1="48" x2="90" y2="252" stroke="#0284c7" stroke-width="1" stroke-dasharray="3 4"/><g filter="url(#sh)"><rect x="200.0" y="18" width="124" height="30" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="262.0" y="37.0" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">어셈블러</text></g><line x1="262" y1="48" x2="262" y2="252" stroke="#475569" stroke-width="1" stroke-dasharray="3 4"/><g filter="url(#sh)"><rect x="358.0" y="18" width="124" height="30" rx="7" fill="#f1f5f9" stroke="#475569" stroke-width="1.4"/><text x="420.0" y="37.0" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">링커</text></g><line x1="420" y1="48" x2="420" y2="252" stroke="#475569" stroke-width="1" stroke-dasharray="3 4"/><g filter="url(#sh)"><rect x="512.0" y="18" width="132" height="30" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/><text x="578.0" y="37.0" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">커널 · ld.so · libc</text></g><line x1="578" y1="48" x2="578" y2="428" stroke="#d97706" stroke-width="1" stroke-dasharray="3 4"/><g filter="url(#sh)"><rect x="664.0" y="18" width="112" height="30" rx="7" fill="#fce7f3" stroke="#be185d" stroke-width="1.4"/><text x="720.0" y="37.0" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">런타임 .o</text></g><line x1="720" y1="48" x2="720" y2="428" stroke="#be185d" stroke-width="1" stroke-dasharray="3 4"/><g filter="url(#sh)"><rect x="800.0" y="18" width="100" height="30" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><text x="850.0" y="37.0" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">lowend의 코드</text></g><line x1="850" y1="48" x2="850" y2="428" stroke="#16a34a" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="898" y="69" text-anchor="end" font-size="9.4" font-weight="700" fill="#1e3a8a">만들 때</text><text x="898" y="271" text-anchor="end" font-size="9.4" font-weight="700" fill="#14532d">돌릴 때</text>
+
+  <line x1="94" y1="80" x2="258" y2="80" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="176.0" y="75" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">--version</text><text x="176.0" y="91" text-anchor="middle" font-size="7.9" font-weight="400" fill="#475569">이름이 아니라 답으로 종류를 안다</text></g>
+  <line x1="94" y1="108" x2="416" y2="108" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="255.0" y="103" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">--version</text></g>
+  <rect x="38.0" y="118" width="104" height="17" rx="4" fill="#ffffff" stroke="#94a3b8"/><text x="90" y="129.8" text-anchor="middle" font-size="7.9" font-weight="400" fill="#334155">EXE.lw.s를 쓴다</text>
+  <line x1="94" y1="154" x2="258" y2="154" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="176.0" y="149" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">EXE.lw.s</text><text x="176.0" y="165" text-anchor="middle" font-size="7.9" font-weight="400" fill="#475569">--64  또는  -triple=x86_64-linux-gnu</text></g>
+  <line x1="258" y1="184" x2="94" y2="184" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="176.0" y="179" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">EXE.lw.o (기호 · 재배치)</text></g>
+  <line x1="94" y1="211" x2="416" y2="211" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="255.0" y="206" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">EXE.lw.o + 런타임 .o + libc.so.6</text><text x="255.0" y="222" text-anchor="middle" font-size="7.9" font-weight="400" fill="#475569">-pie  -z noexecstack  --dynamic-linker</text></g>
+  <line x1="416" y1="243" x2="94" y2="243" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="255.0" y="238" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">실행 파일 EXE (임시 .s · .o는 지운다)</text></g>
+
+  <line x1="582" y1="286" x2="716" y2="286" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="649.0" y="281" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">_start</text><text x="649.0" y="297" text-anchor="middle" font-size="7.9" font-weight="400" fill="#475569">주소를 정하고 이어 줌</text></g>
+  <line x1="716" y1="316" x2="582" y2="316" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="649.0" y="311" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">__libc_start_main</text></g>
+  <line x1="582" y1="340" x2="716" y2="340" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="649.0" y="335" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">main</text></g>
+  <line x1="724" y1="364" x2="846" y2="364" stroke="#334155" stroke-width="1.5" marker-end="url(#arr)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="785.0" y="359" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">__lw_entry(in, out)</text><text x="785.0" y="375" text-anchor="middle" font-size="7.9" font-weight="400" fill="#475569">인자를 16바이트씩</text></g>
+  <line x1="846" y1="392" x2="724" y2="392" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-teal)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="785.0" y="387" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">결과</text></g>
+  <line x1="846" y1="418" x2="724" y2="418" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arr-red)"/><g style="paint-order:stroke" stroke="#f3f8ff" stroke-width="3" stroke-linejoin="round"><text x="785.0" y="413" text-anchor="middle" font-size="8.7" font-weight="700" fill="#0f172a">__lw_trap(기록)</text></g>
+  <text x="562" y="414" text-anchor="end" font-size="8.2" font-weight="400" fill="#991b1b">글을 stderr에 쓰고 종료 값으로 끝난다</text>
+  <text x="300" y="292" text-anchor="middle" font-size="8.6" font-weight="400" fill="#475569">돌릴 때 lowend는 없다. 남은 것은</text>
+  <text x="300" y="305" text-anchor="middle" font-size="8.6" font-weight="400" fill="#475569">실행 파일 속의 코드와 약속뿐이다.</text>
+  <text x="300" y="334" text-anchor="middle" font-size="8.6" font-weight="400" fill="#475569">memcpy · memset도 libc가 준다:</text>
+  <text x="300" y="347" text-anchor="middle" font-size="8.6" font-weight="400" fill="#475569">코드는 이름만 부르고 링커가 잇는다.</text>
+  <text x="300" y="369" text-anchor="middle" font-size="8.6" font-weight="400" fill="#92400e">--libc none이면 libc도 ld.so도 없다. _start가 곧장</text>
+  <text x="300" y="382" text-anchor="middle" font-size="8.6" font-weight="400" fill="#92400e">main을 부르고, __lw_syscall이 커널을 부른다</text>
+  <text x="300" y="395" text-anchor="middle" font-size="8.6" font-weight="400" fill="#92400e">(윈도우에서는 kernel32.dll의 이름들을).</text>
+
+  <text x="28" y="448" text-anchor="start" font-size="9.4" font-weight="700" fill="#334155">약속 네 가지</text>
+  <text x="112" y="448" text-anchor="start" font-size="8.5" font-weight="400" fill="#334155">① 두 어셈블러가 똑같이 읽는 글만 쓴다.  ② 도구는 셸 없이, 환경 변수는 LC_ALL=C 하나만 주고 부른다.</text>
+  <text x="112" y="463" text-anchor="start" font-size="8.5" font-weight="400" fill="#334155">③ 도구의 판을 실행 파일과 함께 알린다.  ④ 실패하면 도구가 한 말을 그대로 보이고 4로 끝나며, 임시 파일을 남겨 살펴보게 한다.</text>
+  <text x="112" y="478" text-anchor="start" font-size="8.5" font-weight="400" fill="#334155">어셈블러 둘 × 링커 둘, 네 짝 모두에서 같은 답이 나오는지 시험한다.</text>
+</svg>
+      <figcaption>도해 14. 위에서 아래로 시간이 흐른다. 위쪽은 실행 파일을 만들 때, 아래쪽은 그것을 돌릴 때다.</figcaption>
+    </figure>
+  </section>
+
+  <!-- 9장 -->
+  <section id="s9" class="page-break">
+    <h2><span class="sec-no">09</span>자동 갱신 체계 및 검증 규칙 전체 부록</h2>
+    <p>이 문서는 손으로 관리하는 정적 사본이 아니라 공개 소스 트리에서 직접 생성되는 파생 문서입니다. 감시 대상 파일(<code>Makefile</code>, <code>include/*.h</code>, <code>src/*</code>, <code>tests/gir_tv.py</code>, <code>tests/mutants.sh</code>, <code>docs/gen_architecture.py</code>)의 바이트 단위 SHA-256 지문을 HTML 메타 태그(<code>lowend-source-hash</code>)에 기록하므로 변경 여부를 정확히 판별합니다.</p>
+
+    <table class="compact">
+      <thead><tr><th style="width:28%">자동화 진입점</th><th>동작 설명</th></tr></thead>
+      <tbody>
+        <tr><td><code>make docs</code></td><td>소스 지문이 달라졌을 때만 HTML·PDF를 재생성 (<code>DOCS_FORCE=1</code>로 강제)</td></tr>
+        <tr><td><code>make docs-check</code></td><td>현재 HTML·PDF가 소스 지문과 일치하는지 검사(불일치 시 종료 코드 1)</td></tr>
+        <tr><td><code>make docs-watch</code></td><td>파일 변경을 감시하여 저장 즉시 HTML·PDF를 자동 갱신</td></tr>
+        <tr><td><code>make install-hooks</code></td><td><code>docs/hooks/pre-commit</code>을 <code>.git/hooks/pre-commit</code>에 설치하여 커밋 시 자동 갱신 및 스테이징</td></tr>
+      </tbody>
+    </table>
+
+    <h3>부록 A · G-IR 검증 규칙 (G_VRULES) (41개)</h3><table class='compact'><thead><tr><th style='width:18%'>규칙 ID</th><th>원문 검증 불변식</th></tr></thead><tbody><tr><td><code>FTYPE</code></td><td>a function type holds types only, st at most once and last</td></tr><tr><td><code>BODY</code></td><td>a function has a body region whose parameters match its type</td></tr><tr><td><code>LINK</code></td><td>nodes are in range, link to their neighbours and region, reached once</td></tr><tr><td><code>UNREACHED</code></td><td>every node belongs to a function</td></tr><tr><td><code>TERM</code></td><td>a region is not empty and ends with its only terminator</td></tr><tr><td><code>NODE</code></td><td>operation, flags and sub byte are known and allowed together</td></tr><tr><td><code>OPERANDS</code></td><td>operands are values of the module</td></tr><tr><td><code>RESULTS</code></td><td>results are values defined by their node, the node&#x27;s type the first</td></tr><tr><td><code>REGIONS</code></td><td>a region node holds the regions of its operation, which point back</td></tr><tr><td><code>DEPTH</code></td><td>regions nest at most G_MAX_DEPTH deep</td></tr><tr><td><code>VALTYPE</code></td><td>every value has a type</td></tr><tr><td><code>ARITY</code></td><td>operand and result counts fit the operation</td></tr><tr><td><code>STATE</code></td><td>an operation with the state token takes it last and gives it last</td></tr><tr><td><code>DOM</code></td><td>a value is used only where its definition is visible</td></tr><tr><td><code>LINEAR</code></td><td>a state token is used at most once on each path, outside tokens not per round</td></tr><tr><td><code>DROP</code></td><td>a state token is used before its path leaves the region that defines it</td></tr><tr><td><code>TY_INT</code></td><td>integer operations take and give one integer type</td></tr><tr><td><code>TY_FLOAT</code></td><td>floating-point operations take and give one float type</td></tr><tr><td><code>TY_CMP</code></td><td>a comparison takes two values of one type and gives i1</td></tr><tr><td><code>TY_SELECT</code></td><td>select takes i1 and two values of one type that is not st</td></tr><tr><td><code>TY_CONV</code></td><td>a conversion goes between the kinds and widths it names</td></tr><tr><td><code>TY_MEM</code></td><td>memory operations take ptr, a pointer-wide length and types memory holds</td></tr><tr><td><code>TY_ATOMIC</code></td><td>atomics hold i8 to i64 or ptr and use an order their operation allows</td></tr><tr><td><code>TY_COND</code></td><td>a condition is i1 and a switch selector an integer</td></tr><tr><td><code>TY_LANE</code></td><td>a lane operation keeps the lanes and their type, and no C function or struct has lanes</td></tr><tr><td><code>CONST</code></td><td>a constant is an integer or float that fits its type</td></tr><tr><td><code>ALIGN</code></td><td>alignments are powers of two up to 2^30 and a slot is not empty</td></tr><tr><td><code>SYMBOL</code></td><td>symaddr names a symbol, a call a function or an extern</td></tr><tr><td><code>TRAP</code></td><td>trapif and trap name a trap the module declares</td></tr><tr><td><code>FACT</code></td><td>a fact bounds an integer of at most 64 bits by two numbers of its type</td></tr><tr><td><code>CALL_SIG</code></td><td>a call&#x27;s address is ptr and its values match the callee&#x27;s type</td></tr><tr><td><code>SWITCH</code></td><td>case values fit the selector and differ</td></tr><tr><td><code>LOOP</code></td><td>a loop body&#x27;s parameters match the loop&#x27;s initial values</td></tr><tr><td><code>EXIT</code></td><td>exit ends a region inside the function, not the function body</td></tr><tr><td><code>EXIT_VALS</code></td><td>yield and exit give the results of the region they end</td></tr><tr><td><code>NEXT</code></td><td>next ends a loop body and passes its parameters</td></tr><tr><td><code>RETURN</code></td><td>return gives the function&#x27;s results</td></tr><tr><td><code>TAILCALL</code></td><td>a tail call&#x27;s callee gives the function&#x27;s results</td></tr><tr><td><code>EXT</code></td><td>an extern&#x27;s i1, i8 and i16 say their extension (i1 zext only), no other type does</td></tr><tr><td><code>EXPORT</code></td><td>only a function is marked export or cabi (not both), and it gives at most one value besides st</td></tr><tr><td><code>STRUCT</code></td><td>a struct has nonzero size divisible by its alignment, valid fields inside it, and byval/sret name one on ptr</td></tr></tbody></table>
+    <h3>부록 B · M-IR 검증 규칙 (M_VRULES) (12개)</h3><table class='compact'><thead><tr><th style='width:18%'>규칙 ID</th><th>원문 검증 불변식</th></tr></thead><tbody><tr><td><code>OPS</code></td><td>an instruction&#x27;s op, width, condition code and operand count fit its table row; a row that reads flags is given a flags value</td></tr><tr><td><code>KIND</code></td><td>each operand is of a kind, role and class its table position allows</td></tr><tr><td><code>CONS</code></td><td>a constraint fits its operand and row: fixed names a register of its class, reuse the use the row names, any and stack only where the row takes memory, and no more operands in memory than the target takes</td></tr><tr><td><code>TERM</code></td><td>a block ends in one terminator, with a conditional branch only right before it</td></tr><tr><td><code>EDGE</code></td><td>a block has at most two successors, and passes values only by a jump, as many as the target takes, of their classes</td></tr><tr><td><code>ENTRY</code></td><td>the entry block has no parameters and is no branch&#x27;s target; args stands first in it</td></tr><tr><td><code>REACH</code></td><td>every block can be reached from the entry</td></tr><tr><td><code>SSA</code></td><td>every vreg is defined exactly once</td></tr><tr><td><code>DOM</code></td><td>a vreg is used only where its definition dominates</td></tr><tr><td><code>FLAGS</code></td><td>a flags value is used in its own block, with nothing between that writes or clobbers the flags, and only for bits its writer defines</td></tr><tr><td><code>MEM</code></td><td>a memory reference has a valid scale, integer registers, and a symbol or slot of the function; a slot has a power-of-two alignment, and an argument area is the only one of its kind, 8-aligned, of whole 8-byte words</td></tr><tr><td><code>PHYS</code></td><td>an allocated function names physical registers only, passes no values, and keeps each reused register</td></tr></tbody></table>
+    <h3>부록 C · 레지스터 배정 독립 검증 규칙 (M_CRULES) (6개)</h3><table class='compact'><thead><tr><th style='width:18%'>규칙 ID</th><th>원문 검증 불변식</th></tr></thead><tbody><tr><td><code>SHAPE</code></td><td>the allocated function keeps the original&#x27;s blocks, slots, instructions and operands, in order, and inserts no branch, call or return</td></tr><tr><td><code>LOC</code></td><td>each location is a register of its value&#x27;s class (an inserted instruction&#x27;s, of its position&#x27;s), not reserved unless fixed there, or a spill slot of its own; a block&#x27;s parameters have locations apart</td></tr><tr><td><code>CONS</code></td><td>each location meets its operand&#x27;s constraint: fixed, reg, stack, any, reuse</td></tr><tr><td><code>VALUE</code></td><td>each use reads a location that holds its value</td></tr><tr><td><code>FLAGS</code></td><td>each flags use reads the flags its value set</td></tr><tr><td><code>PARAM</code></td><td>a jump leaves each value it passes in the location of the parameter it goes to</td></tr></tbody></table>
+  </section>
+
+</main>
+</body>
+</html>

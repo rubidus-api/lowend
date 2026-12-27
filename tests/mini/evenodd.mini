@@ -1,0 +1,21 @@
+# two functions calling each other
+fn even(n) {
+  if n == 0 {
+    return 1;
+  }
+  return odd(n - 1);
+}
+fn odd(n) {
+  if n == 0 {
+    return 0;
+  }
+  return even(n - 1);
+}
+fn main(n) {
+  return even(n) * 10 + odd(n);
+}
+
+#> 0 => 10
+#> 1 => 1
+#> 6 => 10
+#> 1001 => 1

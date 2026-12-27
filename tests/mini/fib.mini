@@ -1,0 +1,20 @@
+# a loop with three variables
+fn main(n) {
+  var a = 0;
+  var b = 1;
+  while n > 0 {
+    var t = a + b;
+    a = b;
+    b = t;
+    n = n - 1;
+  }
+  return a;
+}
+
+#> 0 => 0
+#> 1 => 1
+#> 2 => 1
+#> 10 => 55
+#> 24 => 46368
+#> 90 => 0x27f80ddaa1ba7878
+#> 100 => 0x33db76a7c594bfc3

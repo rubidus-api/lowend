@@ -1,0 +1,17 @@
+# recursion; 21! wraps
+fn fact(n) {
+  if n <= 1 {
+    return 1;
+  }
+  return n * fact(n - 1);
+}
+fn main(n) {
+  return fact(n);
+}
+
+#> 0 => 1
+#> 1 => 1
+#> 5 => 120
+#> 20 => 0x21c3677c82b40000
+#> 21 => 0xc5077d36b8c40000
+#> 25 => 0x619fb0907bc00000

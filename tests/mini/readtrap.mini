@@ -1,0 +1,16 @@
+# reading out of range traps where the read is
+fn get(a[], i) {
+  return a[i];
+}
+fn main(i) {
+  var a[3];
+  a[0] = 10;
+  a[1] = 20;
+  a[2] = 30;
+  return get(a, i) + get(a, 2 - i);
+}
+
+#> 0 => 40
+#> 1 => 40
+#> 2 => 40
+#> 3 => exit 9: trap 1: index out of range at readtrap.mini:3

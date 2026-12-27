@@ -1,0 +1,6 @@
+# the smallest program
+fn main() {
+  return 42;
+}
+
+#>  => 42

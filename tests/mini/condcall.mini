@@ -1,0 +1,18 @@
+# calls in a loop's condition
+fn step(x) {
+  return x * 3 + 1;
+}
+fn main(n) {
+  var i = 0;
+  var c = 0;
+  while step(i) < n && i % 50 != 49 {
+    i = i + 1;
+    c = c + step(i);
+  }
+  return c * 100 + i;
+}
+
+#> 0 => 0
+#> 2 => 401
+#> 30 => 17510
+#> 1000 => 0x000000000005aee1

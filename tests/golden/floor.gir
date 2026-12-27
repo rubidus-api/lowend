@@ -1,0 +1,111 @@
+; floor.gir - programs that call the kernel of x86-64 Linux by __lw_syscall, for tests/rt_test.py, which
+; puts aarch64's numbers in for that. A pointer goes in the place of any i64, by calli.c.
+gir 1 ptrbits=64
+
+extern @__lw_syscall(i64, i64, i64, i64, i64, i64, i64, st) -> (i64, st)
+
+extern @memcpy(ptr, ptr, i64, st) -> (ptr, st)
+extern @memset(ptr, i32, i64, st) -> (ptr, st)
+
+data @name x"666c6f6f7200" align=1
+
+; Copies stdin to stdout to its end, however little each read and write takes; gives the count, or the error.
+func @cat($s) -> (i64, st) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %size: i64 = const 70000
+  %read: i64 = const 0
+  %write: i64 = const 1
+  %f: ptr = symaddr @__lw_syscall
+  %b: ptr, $z = slot $s size=70000 align=16
+  %n: i64, $end = loop (%total: i64 = %zero, $a = $z) {
+    %got: i64, $b = calli.c %f(%read, %zero, %b, %size, %zero, %zero, %zero, $a)
+    %done: i1 = icmp.sle %got, %zero
+    if %done {
+      %bad: i1 = icmp.slt %got, %zero
+      %r: i64 = select %bad, %got, %total
+      exit 1, %r, $b
+    } else {
+      yield
+    }
+    %e: i64, $c = loop (%at: i64 = %zero, $d = $b) {
+      %p: ptr = ptradd %b, %at
+      %left: i64 = sub %got, %at
+      %w: i64, $e = calli.c %f(%write, %one, %p, %left, %zero, %zero, %zero, $d)
+      %fails: i1 = icmp.sle %w, %zero
+      if %fails {
+        exit 1, %w, $e
+      } else {
+        yield
+      }
+      %to: i64 = add %at, %w
+      %all: i1 = icmp.eq %to, %got
+      if %all {
+        exit 1, %got, $e
+      } else {
+        yield
+      }
+      next %to, $e
+    }
+    %lost: i1 = icmp.sle %e, %zero
+    if %lost {
+      exit 1, %e, $c
+    } else {
+      yield
+    }
+    %sum: i64 = add %total, %got
+    next %sum, $c
+  }
+  return %n, $end
+}
+
+; All six arguments: a file in memory (memfd_create) of 8192 bytes, of which mmap gives the second page: the byte
+; written at 4096 + 5 is read back, and pwrite64 says how many it wrote.
+func @six($s) -> (i64, i64, st) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %two: i64 = const 2
+  %five: i64 = const 5
+  %page: i64 = const 4096
+  %pages: i64 = const 8192
+  %where: i64 = const 4101
+  %memfd_create: i64 = const 319
+  %ftruncate: i64 = const 77
+  %pwrite64: i64 = const 18
+  %mmap: i64 = const 9
+  %f: ptr = symaddr @__lw_syscall
+  %name: ptr = symaddr @name
+  %fd: i64, $a = calli.c %f(%memfd_create, %name, %zero, %zero, %zero, %zero, %zero, $s)
+  %t: i64, $b = call @__lw_syscall(%ftruncate, %fd, %pages, %zero, %zero, %zero, %zero, $a)
+  %n: i64, $c = calli.c %f(%pwrite64, %fd, %name, %one, %where, %zero, %zero, $b)
+  %p: ptr, $d = calli.c %f(%mmap, %zero, %page, %one, %two, %fd, %page, $c)
+  %q: ptr = ptradd %p, %five
+  %c: i8, $e = load %q, $d align=1
+  %v: i64 = zext %c
+  return %n, %v, $e
+}
+
+; memset and memcpy as C calls them: both give back where they wrote, and a byte is the low 8 bits of its number.
+func @gives($s) -> (i1, i1, i64, st) {
+  %n: i64 = const 9
+  %x: i32 = const 0x1fe
+  %eight: i64 = const 8
+  %a: ptr, $a = slot $s size=16 align=8
+  %b: ptr, $b = slot $a size=16 align=8
+  %p: ptr, $c = call @memset(%a, %x, %n, $b)
+  %q: ptr, $d = call @memcpy(%b, %a, %n, $c)
+  %same: i1 = icmp.eq %p, %a
+  %same_2: i1 = icmp.eq %q, %b
+  %last: ptr = ptradd %b, %eight
+  %w: i64, $e = load %last, $d align=8
+  return %same, %same_2, %w, $e
+}
+
+; An error comes as it is: close(-1) gives -EBADF, -9.
+func @close($s) -> (i64, st) {
+  %zero: i64 = const 0
+  %close: i64 = const 3
+  %none: i64 = const -1
+  %r: i64, $a = call @__lw_syscall(%close, %none, %zero, %zero, %zero, %zero, %zero, $s)
+  return %r, $a
+}

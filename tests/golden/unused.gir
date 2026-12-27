@@ -1,0 +1,38 @@
+gir 1 ptrbits=64
+
+func @cb(%0: i64, $1) -> (i64, st) cabi {
+  return %0, $1
+}
+
+func @called(%0: i64, $1) -> (i64, st) {
+  tailcall @tailed(%0, $1)
+}
+
+func @tailed(%0: i64, $1) -> (i64, st) {
+  return %0, $1
+}
+
+func @shown(%0: i1, $1) -> (ptr, st) export {
+  %2: i64 = const 5
+  %3: ptr = symaddr @cb
+  $4 = if %0 {
+    %5: i64, $6 = call @called(%2, $1)
+    yield $6
+  } else {
+    yield $1
+  }
+  return %3, $4
+}
+
+func @dead(%0: i64, $1) -> (i64, st) {
+  %2: i64, $3 = call @deader(%0, $1)
+  return %2, $3
+}
+
+func @deader(%0: i64, $1) -> (i64, st) {
+  tailcall @dead(%0, $1)
+}
+
+func @lonely(%0: i64, $1) -> (i64, st) cabi {
+  return %0, $1
+}

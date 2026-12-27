@@ -1,0 +1,183 @@
+gir 1 ptrbits=64
+extern @ldexp(f64, i32, st) -> (f64, st)
+extern @ldexpf(f32, i32, st) -> (f32, st)
+extern @copysign(f64, f64, st) -> (f64, st)
+extern @frexp(f64, ptr, st) -> (f64, st)
+
+func @farith(%0: f64, %1: f64, $2) -> (f64, f64, f64, f64, st) {
+  %3: f64 = fadd %0, %1
+  %4: f64 = fsub %0, %1
+  %5: f64 = fmul %0, %1
+  %6: f64 = fdiv %0, %1
+  return %3, %4, %5, %6, $2
+}
+
+func @fminmax(%0: f64, %1: f64, $2) -> (f64, f64, f64, st) {
+  %3: f64 = fmin %0, %1
+  %4: f64 = fmax %0, %1
+  %5: f64 = fsqrt %0
+  return %3, %4, %5, $2
+}
+
+func @farith32(%0: f32, %1: f32, $2) -> (f32, f32, f32, f32, st) {
+  %3: f32 = fadd %0, %1
+  %4: f32 = fsub %0, %1
+  %5: f32 = fmul %0, %1
+  %6: f32 = fdiv %0, %1
+  return %3, %4, %5, %6, $2
+}
+
+func @fminmax32(%0: f32, %1: f32, $2) -> (f32, f32, f32, st) {
+  %3: f32 = fmin %0, %1
+  %4: f32 = fmax %0, %1
+  %5: f32 = fsqrt %0
+  return %3, %4, %5, $2
+}
+
+func @fcmps(%0: f64, %1: f64, $2) -> (i32, st) {
+  %3: i1 = fcmp.oeq %0, %1
+  %4: i32 = zext %3
+  %5: i1 = fcmp.one %0, %1
+  %6: i32 = zext %5
+  %7: i32 = const 1
+  %8: i32 = shl %6, %7
+  %9: i32 = or %4, %8
+  %10: i1 = fcmp.olt %0, %1
+  %11: i32 = zext %10
+  %12: i32 = const 2
+  %13: i32 = shl %11, %12
+  %14: i32 = or %9, %13
+  %15: i1 = fcmp.ole %0, %1
+  %16: i32 = zext %15
+  %17: i32 = const 3
+  %18: i32 = shl %16, %17
+  %19: i32 = or %14, %18
+  %20: i1 = fcmp.ogt %0, %1
+  %21: i32 = zext %20
+  %22: i32 = const 4
+  %23: i32 = shl %21, %22
+  %24: i32 = or %19, %23
+  %25: i1 = fcmp.oge %0, %1
+  %26: i32 = zext %25
+  %27: i32 = const 5
+  %28: i32 = shl %26, %27
+  %29: i32 = or %24, %28
+  %30: i1 = fcmp.ord %0, %1
+  %31: i32 = zext %30
+  %32: i32 = const 6
+  %33: i32 = shl %31, %32
+  %34: i32 = or %29, %33
+  %35: i1 = fcmp.ueq %0, %1
+  %36: i32 = zext %35
+  %37: i32 = const 7
+  %38: i32 = shl %36, %37
+  %39: i32 = or %34, %38
+  %40: i1 = fcmp.une %0, %1
+  %41: i32 = zext %40
+  %42: i32 = const 8
+  %43: i32 = shl %41, %42
+  %44: i32 = or %39, %43
+  %45: i1 = fcmp.ult %0, %1
+  %46: i32 = zext %45
+  %47: i32 = const 9
+  %48: i32 = shl %46, %47
+  %49: i32 = or %44, %48
+  %50: i1 = fcmp.ule %0, %1
+  %51: i32 = zext %50
+  %52: i32 = const 10
+  %53: i32 = shl %51, %52
+  %54: i32 = or %49, %53
+  %55: i1 = fcmp.ugt %0, %1
+  %56: i32 = zext %55
+  %57: i32 = const 11
+  %58: i32 = shl %56, %57
+  %59: i32 = or %54, %58
+  %60: i1 = fcmp.uge %0, %1
+  %61: i32 = zext %60
+  %62: i32 = const 12
+  %63: i32 = shl %61, %62
+  %64: i32 = or %59, %63
+  %65: i1 = fcmp.uno %0, %1
+  %66: i32 = zext %65
+  %67: i32 = const 13
+  %68: i32 = shl %66, %67
+  %69: i32 = or %64, %68
+  return %69, $2
+}
+
+func @fconv(%0: f64, $1) -> (i32, st) {
+  %2: i32, $3 = fcvt.s %0, $1
+  return %2, $3
+}
+
+func @fconvu(%0: f32, $1) -> (i64, st) {
+  %2: i64, $3 = fcvt.u %0, $1
+  return %2, $3
+}
+
+func @fconv8(%0: f64, $1) -> (i8, st) {
+  %2: i8, $3 = fcvt.s %0, $1
+  return %2, $3
+}
+
+func @fromint(%0: i64, $1) -> (f64, f64, f32, f32, st) {
+  %2: f64 = itof.s %0
+  %3: f64 = itof.u %0
+  %4: f32 = itof.s %0
+  %5: f32 = itof.u %0
+  return %2, %3, %4, %5, $1
+}
+
+func @fbits(%0: f64, %1: f32, $2) -> (i64, i32, f32, f64, f64, f32, st) {
+  %3: i64 = bitcast %0
+  %4: i32 = bitcast %1
+  %5: f32 = ftrunc %0
+  %6: f64 = fext %1
+  %7: f64 = fneg %0
+  %8: f32 = fabs %1
+  return %3, %4, %5, %6, %7, %8, $2
+}
+
+func @spread(%0: f64, %1: i64, %2: f32, %3: f64, %4: f64, %5: i8, %6: f64, %7: f32, %8: f64, %9: f64, %10: f32, %11: f64, %12: i32, $13) -> (f64, f32, i64, f64, f32, st) {
+  %14: f64 = fext %10
+  %15: f64 = fsub %11, %14
+  %16: f64 = fmul %15, %0
+  %17: f64 = fext %2
+  %18: f64 = fadd %16, %17
+  %19: f64 = fsub %18, %9
+  %20: f64 = fadd %19, %3
+  %21: f64 = fsub %20, %4
+  %22: f64 = fmul %21, %6
+  %23: f64 = fadd %22, %8
+  %24: f32 = fmul %7, %10
+  %25: i64 = sext %5
+  %26: i64 = zext %12
+  %27: i64 = sub %1, %25
+  %28: i64 = xor %27, %26
+  return %23, %24, %28, %11, %2, $13
+}
+
+func @calls_spread(%0: f64, %1: f32, %2: i64, $3) -> (f64, f32, i64, f64, f32, st) {
+  %4: f64 = const 0x1p+0
+  %5: f64 = fadd %0, %4
+  %6: f32 = const 0x1.8p+1
+  %7: f32 = fmul %1, %6
+  %8: i8 = trunc %2
+  %9: i32 = trunc %2
+  %10: f64, %11: f32, %12: i64, %13: f64, %14: f32, $15 = call @spread(%0, %2, %1, %5, %0, %8, %4, %7, %5, %0, %1, %4, %9, $3)
+  return %10, %11, %12, %13, %14, $15
+}
+
+func @libc(%0: f64, %1: i32, %2: f32, $3) -> (f64, f32, f64, f64, i32, i64, st) {
+  %4: f64, $5 = call @ldexp(%0, %1, $3)
+  %6: f32, $7 = call @ldexpf(%2, %1, $5)
+  %8: f64 = const -0x1p+0
+  %9: f64, $10 = call @copysign(%0, %8, $7)
+  %11: ptr, $12 = slot $10 size=4 align=4
+  %13: f64, $14 = call @frexp(%0, %11, $12)
+  %15: i32, $16 = load %11, $14 align=4
+  %17: ptr = symaddr @ldexp
+  %18: f64, $19 = calli %17(%0, %1, $16)
+  %20: i64 = bitcast %18
+  return %4, %6, %9, %13, %15, %20, $19
+}

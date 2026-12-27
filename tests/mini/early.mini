@@ -1,0 +1,17 @@
+# && and || do not run their right side when the left decides
+fn main(a) {
+  var r = 0;
+  if a > 0 && 100 / a > 3 {
+    r = r + 1;
+  }
+  if a == 0 || 100 / a < 50 {
+    r = r + 10;
+  }
+  return r + (a || 0) * 100 + (0 && a / 0) * 1000;
+}
+
+#> 0 => 10
+#> 1 => 101
+#> 5 => 111
+#> -4 => 110
+#> 200 => 110

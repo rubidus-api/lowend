@@ -1,0 +1,24 @@
+# 0/1 knapsack by dynamic programming
+fn main(cap) {
+  var d[101];
+  var k = 0;
+  while k < 20 {
+    var w = k * 7 % 11 + 1;
+    var v = k * 13 % 17 + 2;
+    var c = cap;
+    while c >= w {
+      if d[c - w] + v > d[c] {
+        d[c] = d[c - w] + v;
+      }
+      c = c - 1;
+    }
+    k = k + 1;
+  }
+  return d[cap];
+}
+
+#> 0 => 0
+#> 1 => 9
+#> 10 => 54
+#> 50 => 137
+#> 100 => 191

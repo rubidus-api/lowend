@@ -1,0 +1,13 @@
+; build: => hello from lowend
+gir 1 ptrbits=64
+
+extern @puts(ptr, st) -> (i32, st)
+
+data @text x"68656c6c6f2066726f6d206c6f77656e6400" align=1
+
+func @main(%argc: i32, %argv: ptr, $s) -> (i32, st) export {
+  %t: ptr = symaddr @text
+  %n: i32, $s1 = call @puts(%t, $s)
+  %ok: i32 = const 0
+  return %ok, $s1
+}

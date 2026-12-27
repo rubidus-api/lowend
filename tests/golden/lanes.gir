@@ -1,0 +1,836 @@
+gir 1 ptrbits=64
+
+func @add_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8) {
+  %2: v16xi8 = add %0, %1
+  return %2
+}
+
+func @sub_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8) {
+  %2: v16xi8 = sub %0, %1
+  return %2
+}
+
+func @mul_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8) {
+  %2: v16xi8 = mul %0, %1
+  return %2
+}
+
+func @and_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8) {
+  %2: v16xi8 = and %0, %1
+  return %2
+}
+
+func @or_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8) {
+  %2: v16xi8 = or %0, %1
+  return %2
+}
+
+func @xor_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8) {
+  %2: v16xi8 = xor %0, %1
+  return %2
+}
+
+func @icmp0_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8, v16xi8, v16xi8, v16xi8) {
+  %2: v16xi8 = vicmp.eq %0, %1
+  %3: v16xi8 = vicmp.ne %0, %1
+  %4: v16xi8 = vicmp.slt %0, %1
+  %5: v16xi8 = vicmp.sle %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp1_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8, v16xi8, v16xi8, v16xi8) {
+  %2: v16xi8 = vicmp.sgt %0, %1
+  %3: v16xi8 = vicmp.sge %0, %1
+  %4: v16xi8 = vicmp.ult %0, %1
+  %5: v16xi8 = vicmp.ule %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp2_i8(%0: v16xi8, %1: v16xi8) -> (v16xi8, v16xi8) {
+  %2: v16xi8 = vicmp.ugt %0, %1
+  %3: v16xi8 = vicmp.uge %0, %1
+  return %2, %3
+}
+
+func @add_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16) {
+  %2: v8xi16 = add %0, %1
+  return %2
+}
+
+func @sub_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16) {
+  %2: v8xi16 = sub %0, %1
+  return %2
+}
+
+func @mul_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16) {
+  %2: v8xi16 = mul %0, %1
+  return %2
+}
+
+func @and_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16) {
+  %2: v8xi16 = and %0, %1
+  return %2
+}
+
+func @or_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16) {
+  %2: v8xi16 = or %0, %1
+  return %2
+}
+
+func @xor_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16) {
+  %2: v8xi16 = xor %0, %1
+  return %2
+}
+
+func @icmp0_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16, v8xi16, v8xi16, v8xi16) {
+  %2: v8xi16 = vicmp.eq %0, %1
+  %3: v8xi16 = vicmp.ne %0, %1
+  %4: v8xi16 = vicmp.slt %0, %1
+  %5: v8xi16 = vicmp.sle %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp1_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16, v8xi16, v8xi16, v8xi16) {
+  %2: v8xi16 = vicmp.sgt %0, %1
+  %3: v8xi16 = vicmp.sge %0, %1
+  %4: v8xi16 = vicmp.ult %0, %1
+  %5: v8xi16 = vicmp.ule %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp2_i16(%0: v8xi16, %1: v8xi16) -> (v8xi16, v8xi16) {
+  %2: v8xi16 = vicmp.ugt %0, %1
+  %3: v8xi16 = vicmp.uge %0, %1
+  return %2, %3
+}
+
+func @add_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32) {
+  %2: v4xi32 = add %0, %1
+  return %2
+}
+
+func @sub_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32) {
+  %2: v4xi32 = sub %0, %1
+  return %2
+}
+
+func @mul_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32) {
+  %2: v4xi32 = mul %0, %1
+  return %2
+}
+
+func @and_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32) {
+  %2: v4xi32 = and %0, %1
+  return %2
+}
+
+func @or_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32) {
+  %2: v4xi32 = or %0, %1
+  return %2
+}
+
+func @xor_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32) {
+  %2: v4xi32 = xor %0, %1
+  return %2
+}
+
+func @icmp0_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32, v4xi32, v4xi32, v4xi32) {
+  %2: v4xi32 = vicmp.eq %0, %1
+  %3: v4xi32 = vicmp.ne %0, %1
+  %4: v4xi32 = vicmp.slt %0, %1
+  %5: v4xi32 = vicmp.sle %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp1_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32, v4xi32, v4xi32, v4xi32) {
+  %2: v4xi32 = vicmp.sgt %0, %1
+  %3: v4xi32 = vicmp.sge %0, %1
+  %4: v4xi32 = vicmp.ult %0, %1
+  %5: v4xi32 = vicmp.ule %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp2_i32(%0: v4xi32, %1: v4xi32) -> (v4xi32, v4xi32) {
+  %2: v4xi32 = vicmp.ugt %0, %1
+  %3: v4xi32 = vicmp.uge %0, %1
+  return %2, %3
+}
+
+func @add_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64) {
+  %2: v2xi64 = add %0, %1
+  return %2
+}
+
+func @sub_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64) {
+  %2: v2xi64 = sub %0, %1
+  return %2
+}
+
+func @mul_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64) {
+  %2: v2xi64 = mul %0, %1
+  return %2
+}
+
+func @and_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64) {
+  %2: v2xi64 = and %0, %1
+  return %2
+}
+
+func @or_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64) {
+  %2: v2xi64 = or %0, %1
+  return %2
+}
+
+func @xor_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64) {
+  %2: v2xi64 = xor %0, %1
+  return %2
+}
+
+func @icmp0_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64, v2xi64, v2xi64, v2xi64) {
+  %2: v2xi64 = vicmp.eq %0, %1
+  %3: v2xi64 = vicmp.ne %0, %1
+  %4: v2xi64 = vicmp.slt %0, %1
+  %5: v2xi64 = vicmp.sle %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp1_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64, v2xi64, v2xi64, v2xi64) {
+  %2: v2xi64 = vicmp.sgt %0, %1
+  %3: v2xi64 = vicmp.sge %0, %1
+  %4: v2xi64 = vicmp.ult %0, %1
+  %5: v2xi64 = vicmp.ule %0, %1
+  return %2, %3, %4, %5
+}
+
+func @icmp2_i64(%0: v2xi64, %1: v2xi64) -> (v2xi64, v2xi64) {
+  %2: v2xi64 = vicmp.ugt %0, %1
+  %3: v2xi64 = vicmp.uge %0, %1
+  return %2, %3
+}
+
+func @fadd_f32(%0: v4xf32, %1: v4xf32) -> (v4xf32) {
+  %2: v4xf32 = fadd %0, %1
+  return %2
+}
+
+func @fsub_f32(%0: v4xf32, %1: v4xf32) -> (v4xf32) {
+  %2: v4xf32 = fsub %0, %1
+  return %2
+}
+
+func @fmul_f32(%0: v4xf32, %1: v4xf32) -> (v4xf32) {
+  %2: v4xf32 = fmul %0, %1
+  return %2
+}
+
+func @fdiv_f32(%0: v4xf32, %1: v4xf32) -> (v4xf32) {
+  %2: v4xf32 = fdiv %0, %1
+  return %2
+}
+
+func @fmin_f32(%0: v4xf32, %1: v4xf32) -> (v4xf32) {
+  %2: v4xf32 = fmin %0, %1
+  return %2
+}
+
+func @fmax_f32(%0: v4xf32, %1: v4xf32) -> (v4xf32) {
+  %2: v4xf32 = fmax %0, %1
+  return %2
+}
+
+func @un_f32(%0: v4xf32) -> (v4xf32, v4xf32, v4xf32) {
+  %1: v4xf32 = fsqrt %0
+  %2: v4xf32 = fneg %0
+  %3: v4xf32 = fabs %0
+  return %1, %2, %3
+}
+
+func @fcmp0_f32(%0: v4xf32, %1: v4xf32) -> (v4xi32, v4xi32, v4xi32, v4xi32) {
+  %2: v4xi32 = vfcmp.oeq %0, %1
+  %3: v4xi32 = vfcmp.one %0, %1
+  %4: v4xi32 = vfcmp.olt %0, %1
+  %5: v4xi32 = vfcmp.ole %0, %1
+  return %2, %3, %4, %5
+}
+
+func @fcmp1_f32(%0: v4xf32, %1: v4xf32) -> (v4xi32, v4xi32, v4xi32, v4xi32) {
+  %2: v4xi32 = vfcmp.ogt %0, %1
+  %3: v4xi32 = vfcmp.oge %0, %1
+  %4: v4xi32 = vfcmp.ord %0, %1
+  %5: v4xi32 = vfcmp.ueq %0, %1
+  return %2, %3, %4, %5
+}
+
+func @fcmp2_f32(%0: v4xf32, %1: v4xf32) -> (v4xi32, v4xi32, v4xi32, v4xi32) {
+  %2: v4xi32 = vfcmp.une %0, %1
+  %3: v4xi32 = vfcmp.ult %0, %1
+  %4: v4xi32 = vfcmp.ule %0, %1
+  %5: v4xi32 = vfcmp.ugt %0, %1
+  return %2, %3, %4, %5
+}
+
+func @fcmp3_f32(%0: v4xf32, %1: v4xf32) -> (v4xi32, v4xi32) {
+  %2: v4xi32 = vfcmp.uge %0, %1
+  %3: v4xi32 = vfcmp.uno %0, %1
+  return %2, %3
+}
+
+func @fadd_f64(%0: v2xf64, %1: v2xf64) -> (v2xf64) {
+  %2: v2xf64 = fadd %0, %1
+  return %2
+}
+
+func @fsub_f64(%0: v2xf64, %1: v2xf64) -> (v2xf64) {
+  %2: v2xf64 = fsub %0, %1
+  return %2
+}
+
+func @fmul_f64(%0: v2xf64, %1: v2xf64) -> (v2xf64) {
+  %2: v2xf64 = fmul %0, %1
+  return %2
+}
+
+func @fdiv_f64(%0: v2xf64, %1: v2xf64) -> (v2xf64) {
+  %2: v2xf64 = fdiv %0, %1
+  return %2
+}
+
+func @fmin_f64(%0: v2xf64, %1: v2xf64) -> (v2xf64) {
+  %2: v2xf64 = fmin %0, %1
+  return %2
+}
+
+func @fmax_f64(%0: v2xf64, %1: v2xf64) -> (v2xf64) {
+  %2: v2xf64 = fmax %0, %1
+  return %2
+}
+
+func @un_f64(%0: v2xf64) -> (v2xf64, v2xf64, v2xf64) {
+  %1: v2xf64 = fsqrt %0
+  %2: v2xf64 = fneg %0
+  %3: v2xf64 = fabs %0
+  return %1, %2, %3
+}
+
+func @fcmp0_f64(%0: v2xf64, %1: v2xf64) -> (v2xi64, v2xi64, v2xi64, v2xi64) {
+  %2: v2xi64 = vfcmp.oeq %0, %1
+  %3: v2xi64 = vfcmp.one %0, %1
+  %4: v2xi64 = vfcmp.olt %0, %1
+  %5: v2xi64 = vfcmp.ole %0, %1
+  return %2, %3, %4, %5
+}
+
+func @fcmp1_f64(%0: v2xf64, %1: v2xf64) -> (v2xi64, v2xi64, v2xi64, v2xi64) {
+  %2: v2xi64 = vfcmp.ogt %0, %1
+  %3: v2xi64 = vfcmp.oge %0, %1
+  %4: v2xi64 = vfcmp.ord %0, %1
+  %5: v2xi64 = vfcmp.ueq %0, %1
+  return %2, %3, %4, %5
+}
+
+func @fcmp2_f64(%0: v2xf64, %1: v2xf64) -> (v2xi64, v2xi64, v2xi64, v2xi64) {
+  %2: v2xi64 = vfcmp.une %0, %1
+  %3: v2xi64 = vfcmp.ult %0, %1
+  %4: v2xi64 = vfcmp.ule %0, %1
+  %5: v2xi64 = vfcmp.ugt %0, %1
+  return %2, %3, %4, %5
+}
+
+func @fcmp3_f64(%0: v2xf64, %1: v2xf64) -> (v2xi64, v2xi64) {
+  %2: v2xi64 = vfcmp.uge %0, %1
+  %3: v2xi64 = vfcmp.uno %0, %1
+  return %2, %3
+}
+
+func @vsel_i8(%0: v16xi8, %1: v16xi8, %2: v16xi8) -> (v16xi8) {
+  %3: v16xi8 = vsel %2, %0, %1
+  return %3
+}
+
+func @select_i8(%0: i1, %1: v16xi8, %2: v16xi8) -> (v16xi8) {
+  %3: v16xi8 = select %0, %1, %2
+  return %3
+}
+
+func @splat_i8(%0: i8) -> (v16xi8) {
+  %1: v16xi8 = splat %0
+  return %1
+}
+
+func @extract0_i8(%0: v16xi8) -> (i8, i8, i8, i8, i8, i8, i8, i8) {
+  %1: i8 = extract %0 lane=0
+  %2: i8 = extract %0 lane=1
+  %3: i8 = extract %0 lane=2
+  %4: i8 = extract %0 lane=3
+  %5: i8 = extract %0 lane=4
+  %6: i8 = extract %0 lane=5
+  %7: i8 = extract %0 lane=6
+  %8: i8 = extract %0 lane=7
+  return %1, %2, %3, %4, %5, %6, %7, %8
+}
+
+func @insert0_i8(%0: v16xi8, %1: i8) -> (v16xi8, v16xi8, v16xi8, v16xi8, v16xi8, v16xi8, v16xi8, v16xi8) {
+  %2: v16xi8 = insert %0, %1 lane=0
+  %3: v16xi8 = insert %0, %1 lane=1
+  %4: v16xi8 = insert %0, %1 lane=2
+  %5: v16xi8 = insert %0, %1 lane=3
+  %6: v16xi8 = insert %0, %1 lane=4
+  %7: v16xi8 = insert %0, %1 lane=5
+  %8: v16xi8 = insert %0, %1 lane=6
+  %9: v16xi8 = insert %0, %1 lane=7
+  return %2, %3, %4, %5, %6, %7, %8, %9
+}
+
+func @extract1_i8(%0: v16xi8) -> (i8, i8, i8, i8, i8, i8, i8, i8) {
+  %1: i8 = extract %0 lane=8
+  %2: i8 = extract %0 lane=9
+  %3: i8 = extract %0 lane=10
+  %4: i8 = extract %0 lane=11
+  %5: i8 = extract %0 lane=12
+  %6: i8 = extract %0 lane=13
+  %7: i8 = extract %0 lane=14
+  %8: i8 = extract %0 lane=15
+  return %1, %2, %3, %4, %5, %6, %7, %8
+}
+
+func @insert1_i8(%0: v16xi8, %1: i8) -> (v16xi8, v16xi8, v16xi8, v16xi8, v16xi8, v16xi8, v16xi8, v16xi8) {
+  %2: v16xi8 = insert %0, %1 lane=8
+  %3: v16xi8 = insert %0, %1 lane=9
+  %4: v16xi8 = insert %0, %1 lane=10
+  %5: v16xi8 = insert %0, %1 lane=11
+  %6: v16xi8 = insert %0, %1 lane=12
+  %7: v16xi8 = insert %0, %1 lane=13
+  %8: v16xi8 = insert %0, %1 lane=14
+  %9: v16xi8 = insert %0, %1 lane=15
+  return %2, %3, %4, %5, %6, %7, %8, %9
+}
+
+func @mem_i8(%0: ptr, %1: v16xi8, $2) -> (v16xi8, st) {
+  %3: v16xi8, $4 = load %0, $2 align=1
+  %5: i64 = const 17
+  %6: ptr = ptradd %0, %5
+  $7 = store %6, %1, $4 align=1
+  return %3, $7
+}
+
+func @vsel_i16(%0: v8xi16, %1: v8xi16, %2: v8xi16) -> (v8xi16) {
+  %3: v8xi16 = vsel %2, %0, %1
+  return %3
+}
+
+func @select_i16(%0: i1, %1: v8xi16, %2: v8xi16) -> (v8xi16) {
+  %3: v8xi16 = select %0, %1, %2
+  return %3
+}
+
+func @splat_i16(%0: i16) -> (v8xi16) {
+  %1: v8xi16 = splat %0
+  return %1
+}
+
+func @extract0_i16(%0: v8xi16) -> (i16, i16, i16, i16, i16, i16, i16, i16) {
+  %1: i16 = extract %0 lane=0
+  %2: i16 = extract %0 lane=1
+  %3: i16 = extract %0 lane=2
+  %4: i16 = extract %0 lane=3
+  %5: i16 = extract %0 lane=4
+  %6: i16 = extract %0 lane=5
+  %7: i16 = extract %0 lane=6
+  %8: i16 = extract %0 lane=7
+  return %1, %2, %3, %4, %5, %6, %7, %8
+}
+
+func @insert0_i16(%0: v8xi16, %1: i16) -> (v8xi16, v8xi16, v8xi16, v8xi16, v8xi16, v8xi16, v8xi16, v8xi16) {
+  %2: v8xi16 = insert %0, %1 lane=0
+  %3: v8xi16 = insert %0, %1 lane=1
+  %4: v8xi16 = insert %0, %1 lane=2
+  %5: v8xi16 = insert %0, %1 lane=3
+  %6: v8xi16 = insert %0, %1 lane=4
+  %7: v8xi16 = insert %0, %1 lane=5
+  %8: v8xi16 = insert %0, %1 lane=6
+  %9: v8xi16 = insert %0, %1 lane=7
+  return %2, %3, %4, %5, %6, %7, %8, %9
+}
+
+func @mem_i16(%0: ptr, %1: v8xi16, $2) -> (v8xi16, st) {
+  %3: v8xi16, $4 = load %0, $2 align=1
+  %5: i64 = const 17
+  %6: ptr = ptradd %0, %5
+  $7 = store %6, %1, $4 align=1
+  return %3, $7
+}
+
+func @vsel_i32(%0: v4xi32, %1: v4xi32, %2: v4xi32) -> (v4xi32) {
+  %3: v4xi32 = vsel %2, %0, %1
+  return %3
+}
+
+func @select_i32(%0: i1, %1: v4xi32, %2: v4xi32) -> (v4xi32) {
+  %3: v4xi32 = select %0, %1, %2
+  return %3
+}
+
+func @splat_i32(%0: i32) -> (v4xi32) {
+  %1: v4xi32 = splat %0
+  return %1
+}
+
+func @extract0_i32(%0: v4xi32) -> (i32, i32, i32, i32) {
+  %1: i32 = extract %0 lane=0
+  %2: i32 = extract %0 lane=1
+  %3: i32 = extract %0 lane=2
+  %4: i32 = extract %0 lane=3
+  return %1, %2, %3, %4
+}
+
+func @insert0_i32(%0: v4xi32, %1: i32) -> (v4xi32, v4xi32, v4xi32, v4xi32) {
+  %2: v4xi32 = insert %0, %1 lane=0
+  %3: v4xi32 = insert %0, %1 lane=1
+  %4: v4xi32 = insert %0, %1 lane=2
+  %5: v4xi32 = insert %0, %1 lane=3
+  return %2, %3, %4, %5
+}
+
+func @mem_i32(%0: ptr, %1: v4xi32, $2) -> (v4xi32, st) {
+  %3: v4xi32, $4 = load %0, $2 align=1
+  %5: i64 = const 17
+  %6: ptr = ptradd %0, %5
+  $7 = store %6, %1, $4 align=1
+  return %3, $7
+}
+
+func @vsel_i64(%0: v2xi64, %1: v2xi64, %2: v2xi64) -> (v2xi64) {
+  %3: v2xi64 = vsel %2, %0, %1
+  return %3
+}
+
+func @select_i64(%0: i1, %1: v2xi64, %2: v2xi64) -> (v2xi64) {
+  %3: v2xi64 = select %0, %1, %2
+  return %3
+}
+
+func @splat_i64(%0: i64) -> (v2xi64) {
+  %1: v2xi64 = splat %0
+  return %1
+}
+
+func @extract0_i64(%0: v2xi64) -> (i64, i64) {
+  %1: i64 = extract %0 lane=0
+  %2: i64 = extract %0 lane=1
+  return %1, %2
+}
+
+func @insert0_i64(%0: v2xi64, %1: i64) -> (v2xi64, v2xi64) {
+  %2: v2xi64 = insert %0, %1 lane=0
+  %3: v2xi64 = insert %0, %1 lane=1
+  return %2, %3
+}
+
+func @mem_i64(%0: ptr, %1: v2xi64, $2) -> (v2xi64, st) {
+  %3: v2xi64, $4 = load %0, $2 align=1
+  %5: i64 = const 17
+  %6: ptr = ptradd %0, %5
+  $7 = store %6, %1, $4 align=1
+  return %3, $7
+}
+
+func @vsel_f32(%0: v4xf32, %1: v4xf32, %2: v4xi32) -> (v4xf32) {
+  %3: v4xf32 = vsel %2, %0, %1
+  return %3
+}
+
+func @select_f32(%0: i1, %1: v4xf32, %2: v4xf32) -> (v4xf32) {
+  %3: v4xf32 = select %0, %1, %2
+  return %3
+}
+
+func @splat_f32(%0: f32) -> (v4xf32) {
+  %1: v4xf32 = splat %0
+  return %1
+}
+
+func @extract0_f32(%0: v4xf32) -> (f32, f32, f32, f32) {
+  %1: f32 = extract %0 lane=0
+  %2: f32 = extract %0 lane=1
+  %3: f32 = extract %0 lane=2
+  %4: f32 = extract %0 lane=3
+  return %1, %2, %3, %4
+}
+
+func @insert0_f32(%0: v4xf32, %1: f32) -> (v4xf32, v4xf32, v4xf32, v4xf32) {
+  %2: v4xf32 = insert %0, %1 lane=0
+  %3: v4xf32 = insert %0, %1 lane=1
+  %4: v4xf32 = insert %0, %1 lane=2
+  %5: v4xf32 = insert %0, %1 lane=3
+  return %2, %3, %4, %5
+}
+
+func @mem_f32(%0: ptr, %1: v4xf32, $2) -> (v4xf32, st) {
+  %3: v4xf32, $4 = load %0, $2 align=1
+  %5: i64 = const 17
+  %6: ptr = ptradd %0, %5
+  $7 = store %6, %1, $4 align=1
+  return %3, $7
+}
+
+func @vsel_f64(%0: v2xf64, %1: v2xf64, %2: v2xi64) -> (v2xf64) {
+  %3: v2xf64 = vsel %2, %0, %1
+  return %3
+}
+
+func @select_f64(%0: i1, %1: v2xf64, %2: v2xf64) -> (v2xf64) {
+  %3: v2xf64 = select %0, %1, %2
+  return %3
+}
+
+func @splat_f64(%0: f64) -> (v2xf64) {
+  %1: v2xf64 = splat %0
+  return %1
+}
+
+func @extract0_f64(%0: v2xf64) -> (f64, f64) {
+  %1: f64 = extract %0 lane=0
+  %2: f64 = extract %0 lane=1
+  return %1, %2
+}
+
+func @insert0_f64(%0: v2xf64, %1: f64) -> (v2xf64, v2xf64) {
+  %2: v2xf64 = insert %0, %1 lane=0
+  %3: v2xf64 = insert %0, %1 lane=1
+  return %2, %3
+}
+
+func @mem_f64(%0: ptr, %1: v2xf64, $2) -> (v2xf64, st) {
+  %3: v2xf64, $4 = load %0, $2 align=1
+  %5: i64 = const 17
+  %6: ptr = ptradd %0, %5
+  $7 = store %6, %1, $4 align=1
+  return %3, $7
+}
+
+func @shuffle(%0: v16xi8, %1: v16xi8) -> (v16xi8) {
+  %2: v16xi8 = shuffle %0, %1
+  return %2
+}
+
+func @shuffle_same(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x0f0e0d0c0b0a09080706050403020100
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_zero(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const -1
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_words(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x0f0e0d0c0f0e0d0c0302010007060504
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_down(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0xc8c8c80f0e0d0c0b0a09080706050403
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_up(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x0a090807060504030201001010101010
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_one(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x09090909090909090909090909090909
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_one0(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_mixed(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x0f0e0d0c0b0a0908ff00000000000001
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_rev(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x000102030405060708090a0b0c0d0e0f
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_odd_words(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x0f0e0c0d0f0e0d0c0302010007060504
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_near_down(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x0f0f0f0f0e0d0c0b0a09080706050403
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_near_up(%0: v16xi8) -> (v16xi8) {
+  %1: i128 = const 0x0a090807060504030201000000000000
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3
+}
+
+func @shuffle_kept(%0: v16xi8) -> (v16xi8, v16xi8, i128) {
+  %1: i128 = const 0x000102030405060708090a0b0c0d0e0f
+  %2: v16xi8 = bitcast %1
+  %3: v16xi8 = shuffle %0, %2
+  return %3, %2, %1
+}
+
+func @const_zero() -> (v4xi32) {
+  %0: i128 = const 0
+  %1: v4xi32 = bitcast %0
+  return %1
+}
+
+func @const_ones() -> (v4xi32) {
+  %0: i128 = const -1
+  %1: v4xi32 = bitcast %0
+  return %1
+}
+
+func @const_one32() -> (v4xi32) {
+  %0: i128 = const 0x00000001000000010000000100000001
+  %1: v4xi32 = bitcast %0
+  return %1
+}
+
+func @const_one64() -> (v4xi32) {
+  %0: i128 = const 0x123456789abcdef0123456789abcdef0
+  %1: v4xi32 = bitcast %0
+  return %1
+}
+
+func @const_low() -> (v4xi32) {
+  %0: i128 = const 0x00000000000000008000000000000001
+  %1: v4xi32 = bitcast %0
+  return %1
+}
+
+func @const_high() -> (v4xi32) {
+  %0: i128 = const 0x01020304050607080000000000000000
+  %1: v4xi32 = bitcast %0
+  return %1
+}
+
+func @const_both() -> (v4xi32) {
+  %0: i128 = const 0x0f0e0d0c0b0a09080706050403020100
+  %1: v4xi32 = bitcast %0
+  return %1
+}
+
+func @casts(%0: v16xi8, %1: i128) -> (i128, v2xf64, v8xi16, v2xi64) {
+  %2: i128 = bitcast %0
+  %3: v2xf64 = bitcast %0
+  %4: v8xi16 = bitcast %1
+  %5: v2xi64 = bitcast %4
+  return %2, %3, %4, %5
+}
+
+func @many(%0: v4xi32, %1: v4xi32, %2: v4xi32, %3: i64, %4: v4xi32, %5: v4xi32, %6: v4xi32, %7: v4xi32, %8: v4xi32, %9: f64, %10: v4xi32, %11: v4xi32, %12: i128, $13) -> (v4xi32, v4xi32, v4xi32, i64, v4xi32, v4xi32, v4xi32, i128, f64, v4xi32, st) {
+  %14: v4xi32 = sub %0, %11
+  %15: v4xi32 = xor %10, %8
+  return %11, %14, %1, %3, %2, %15, %10, %12, %9, %4, $13
+}
+
+func @calls(%0: v4xi32, %1: v4xi32, %2: i64, $3) -> (v4xi32, v4xi32, i64, st) {
+  %4: v4xi32 = add %0, %1
+  %5: v4xi32 = mul %0, %1
+  %6: v4xi32 = xor %4, %5
+  %7: i128 = const 4660
+  %8: f64 = const 0x1p+1
+  %9: v4xi32, %10: v4xi32, %11: v4xi32, %12: i64, %13: v4xi32, %14: v4xi32, %15: v4xi32, %16: i128, %17: f64, %18: v4xi32, $19 = call @many(%0, %1, %4, %2, %5, %6, %0, %4, %5, %8, %1, %6, %7, $3)
+  %20: v4xi32 = add %10, %14
+  %21: v4xi32 = add %20, %18
+  %22: v4xi32 = add %21, %5
+  %23: v4xi32 = xor %9, %11
+  %24: v4xi32 = add %23, %15
+  %25: v4xi32 = sub %24, %13
+  return %22, %25, %12, $19
+}
+
+func @pressure(%0: v8xi16, %1: v8xi16) -> (v8xi16) {
+  %2: v8xi16 = add %0, %1
+  %3: v8xi16 = xor %2, %1
+  %4: v8xi16 = mul %3, %0
+  %5: v8xi16 = sub %4, %1
+  %6: v8xi16 = add %5, %0
+  %7: v8xi16 = xor %6, %1
+  %8: v8xi16 = mul %7, %0
+  %9: v8xi16 = sub %8, %1
+  %10: v8xi16 = add %9, %0
+  %11: v8xi16 = xor %10, %1
+  %12: v8xi16 = mul %11, %0
+  %13: v8xi16 = sub %12, %1
+  %14: v8xi16 = add %13, %0
+  %15: v8xi16 = xor %14, %1
+  %16: v8xi16 = mul %15, %0
+  %17: v8xi16 = sub %16, %1
+  %18: v8xi16 = add %17, %0
+  %19: v8xi16 = xor %18, %1
+  %20: v8xi16 = mul %19, %0
+  %21: v8xi16 = sub %20, %1
+  %22: i64 = const 0
+  %23: i64 = const 3
+  %24: i64 = const 1
+  %25: v8xi16, %26: v8xi16 = loop (%27: i64 = %22, %28: v8xi16 = %0, %29: v8xi16 = %1) {
+    %30: i1 = icmp.eq %27, %23
+    if %30 {
+      exit 1, %28, %29
+    } else {
+      yield
+    }
+    %31: i64 = add %27, %24
+    %32: v8xi16 = add %28, %29
+    next %31, %29, %32
+  }
+  %33: v8xi16 = xor %25, %26
+  %34: v8xi16 = add %33, %2
+  %35: v8xi16 = xor %34, %3
+  %36: v8xi16 = sub %35, %4
+  %37: v8xi16 = add %36, %5
+  %38: v8xi16 = xor %37, %6
+  %39: v8xi16 = sub %38, %7
+  %40: v8xi16 = add %39, %8
+  %41: v8xi16 = xor %40, %9
+  %42: v8xi16 = sub %41, %10
+  %43: v8xi16 = add %42, %11
+  %44: v8xi16 = xor %43, %12
+  %45: v8xi16 = sub %44, %13
+  %46: v8xi16 = add %45, %14
+  %47: v8xi16 = xor %46, %15
+  %48: v8xi16 = sub %47, %16
+  %49: v8xi16 = add %48, %17
+  %50: v8xi16 = xor %49, %18
+  %51: v8xi16 = sub %50, %19
+  %52: v8xi16 = add %51, %20
+  %53: v8xi16 = xor %52, %21
+  return %53
+}

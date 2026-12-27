@@ -1,0 +1,72 @@
+gir 1 ptrbits=64
+data @cell x"0000000000000000" align=8
+
+func @rmw64(%0: i64, %1: i64, $2) -> (i64, i64, i64, i64, i64, i64, st) {
+  %3: ptr, $4 = slot $2 size=8 align=8
+  $5 = astore.relaxed %3, %0, $4
+  %6: i64, $7 = armw.add.seq_cst %3, %1, $5
+  %8: i64, $9 = armw.sub.acquire %3, %0, $7
+  %10: i64, $11 = armw.and.release %3, %1, $9
+  %12: i64, $13 = armw.or.acq_rel %3, %0, $11
+  %14: i64, $15 = armw.xor.relaxed %3, %1, $13
+  %16: i64, $17 = armw.xchg.seq_cst %3, %0, $15
+  %18: i64, $19 = aload.seq_cst %3, $17
+  %20: i64 = xor %16, %18
+  return %6, %8, %10, %12, %14, %20, $19
+}
+
+func @rmw8(%0: i8, %1: i8, $2) -> (i8, i8, i8, i8, i8, i8, st) {
+  %3: ptr, $4 = slot $2 size=4 align=4
+  %5: i64 = const 1
+  %6: ptr = ptradd %3, %5
+  $7 = astore.seq_cst %6, %0, $4
+  %8: i8, $9 = armw.add.relaxed %6, %1, $7
+  %10: i8, $11 = armw.sub.seq_cst %6, %1, $9
+  %12: i8, $13 = armw.and.acquire %6, %1, $11
+  %14: i8, $15 = armw.or.release %6, %1, $13
+  %16: i8, $17 = armw.xor.seq_cst %6, %0, $15
+  %18: i8, $19 = aload.relaxed %6, $17
+  return %8, %10, %12, %14, %16, %18, $19
+}
+
+func @rmw16(%0: i16, %1: i16, $2) -> (i16, i16, i16, i16, st) {
+  %3: ptr, $4 = slot $2 size=8 align=8
+  %5: i64 = const 6
+  %6: ptr = ptradd %3, %5
+  $7 = astore.release %6, %0, $4
+  %8: i16, $9 = armw.sub.acq_rel %6, %1, $7
+  %10: i16, $11 = armw.or.seq_cst %6, %0, $9
+  %12: i16, $13 = armw.xchg.relaxed %6, %1, $11
+  %14: i16, $15 = aload.acquire %6, $13
+  return %8, %10, %12, %14, $15
+}
+
+func @cas32(%0: i32, %1: i32, %2: i32, $3) -> (i32, i1, i32, i1, i32, st) {
+  %4: ptr = symaddr @cell
+  %5: i64 = const 4
+  %6: ptr = ptradd %4, %5
+  $7 = astore.seq_cst %6, %0, $3
+  %8: i32, %9: i1, $10 = acas.seq_cst %6, %1, %2, $7
+  %11: i32, %12: i1, $13 = acas.acquire %6, %2, %1, $10
+  $14 = fence.seq_cst $13
+  $15 = fence.acquire $14
+  %16: i32, $17 = aload.seq_cst %6, $15
+  return %8, %9, %11, %12, %16, $17
+}
+
+func @casptr(%0: i64, $1) -> (i1, i1, i64, st) {
+  %2: ptr, $3 = slot $1 size=16 align=8
+  %4: ptr = ptradd %2, %0
+  %5: i64 = const 8
+  %6: ptr = ptradd %2, %5
+  $7 = astore.relaxed %6, %2, $3
+  %8: ptr, %9: i1, $10 = acas.seq_cst %6, %4, %6, $7
+  %11: ptr, %12: i1, $13 = acas.release %6, %2, %4, $10
+  $14 = fence.release $13
+  %15: ptr, $16 = aload.acquire %6, $14
+  %17: i64 = const 0
+  %18: ptr = ptradd %15, %17
+  %19: i1 = icmp.eq %18, %4
+  %20: i64 = zext %19
+  return %9, %12, %20, $16
+}

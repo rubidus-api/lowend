@@ -1,0 +1,4 @@
+#0 __lw_trap
+#1 traps at t.low:11
+#2 __lw_entry
+#3 main

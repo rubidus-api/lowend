@@ -1,0 +1,67 @@
+gir 1 ptrbits=64
+
+func @sum(%n: i64) -> (i64) export {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64 = loop (%i: i64 = %z, %s: i64 = %z) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %s
+    } else {
+      yield
+    }
+    %s2: i64 = add %s, %i
+    %i2: i64 = add %i, %one
+    next %i2, %s2
+  }
+  return %r
+}
+
+func @nest(%n: i64) -> (i64) export {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64 = loop (%i: i64 = %z, %s: i64 = %z) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %s
+    } else {
+      yield
+    }
+    %t: i64 = loop (%j: i64 = %z, %u: i64 = %s) {
+      %d2: i1 = icmp.uge %j, %i
+      if %d2 {
+        exit 1, %u
+      } else {
+        yield
+      }
+      %odd: i64 = and %j, %one
+      %c: i1 = icmp.eq %odd, %z
+      %v: i64 = if %c {
+        %a: i64 = add %u, %j
+        yield %a
+      } else {
+        %b: i64 = xor %u, %i
+        yield %b
+      }
+      %j2: i64 = add %j, %one
+      next %j2, %v
+    }
+    %i2: i64 = add %i, %one
+    next %i2, %t
+  }
+  return %r
+}
+
+func @spin(%n: i64, $0) -> (i64, st) export {
+  %z: i64 = const 0
+  %c: i1 = icmp.eq %n, %z
+  if %c {
+    loop () {
+      next
+    }
+    yield
+  } else {
+    yield
+  }
+  return %n, $0
+}

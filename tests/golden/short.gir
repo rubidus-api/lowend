@@ -1,0 +1,165 @@
+gir 1 ptrbits=64
+trap 1 "bad" exit=5
+
+func @or(%a: i64, %b: i64, $s) -> (i64, st) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %x: i1 = icmp.eq %a, %zero
+  %v: i64, $t = if %x {
+    yield %one, $s
+  } else {
+    %w: i1 = icmp.eq %b, %zero
+    %z: i64 = zext %w
+    $u = trapif %w, $s code=1
+    yield %z, $u
+  }
+  %c: i1 = icmp.ne %v, %zero
+  %r: i64, $q = if %c {
+    %p: ptr, $e = slot $t size=8 align=8
+    $f = store %p, %a, $e align=8
+    %l: i64, $g = load %p, $f align=8
+    yield %l, $g
+  } else {
+    yield %b, $t
+  }
+  %n: i64 = add %r, %a
+  return %n, $q
+}
+
+func @and(%a: i32, %b: i32) -> (i32) {
+  %k: i32 = const 10
+  %no: i1 = const 0
+  %x: i1 = icmp.slt %a, %k
+  %v: i1, %m: i32 = if %x {
+    %y: i1 = icmp.slt %b, %k
+    yield %y, %b
+  } else {
+    yield %no, %a
+  }
+  %late: i32 = mul %a, %b
+  %r: i32 = if %v {
+    return %late
+  } else {
+    %d: i32 = sub %late, %m
+    yield %d
+  }
+  return %r
+}
+
+func @chain(%a: i64, %b: i64, %n: i64) -> (i64) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %r: i64 = loop (%i: i64 = %zero) {
+    %x: i1 = icmp.sge %i, %n
+    %v: i64 = if %x {
+      yield %one
+    } else {
+      %y: i1 = icmp.eq %i, %a
+      %w: i64 = if %y {
+        yield %one
+      } else {
+        %z: i1 = icmp.eq %i, %b
+        %t: i64 = zext %z
+        yield %t
+      }
+      yield %w
+    }
+    %c: i1 = icmp.eq %v, %one
+    if %c {
+      exit 1, %i
+    } else {
+      yield
+    }
+    %i2: i64 = add %i, %one
+    next %i2
+  }
+  return %r
+}
+
+func @signed(%a: i8, %b: i8) -> (i32) {
+  %minus: i8 = const -3
+  %zero: i8 = const 0
+  %one: i32 = const 1
+  %two: i32 = const 2
+  %x: i1 = icmp.ult %a, %b
+  %v: i8 = if %x {
+    yield %minus
+  } else {
+    yield %b
+  }
+  %c: i1 = icmp.slt %v, %zero
+  %r: i32 = if %c {
+    yield %one
+  } else {
+    yield %two
+  }
+  return %r
+}
+
+func @kept_after(%a: i64, %b: i64) -> (i64) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %x: i1 = icmp.eq %a, %zero
+  %v: i64, %m: i64 = if %x {
+    yield %one, %b
+  } else {
+    yield %b, %a
+  }
+  %c: i1 = icmp.ne %v, %zero
+  %r: i64 = if %c {
+    yield %a
+  } else {
+    yield %one
+  }
+  %n: i64 = add %r, %m
+  return %n
+}
+
+func @kept_early(%a: i64, %b: i64) -> (i64) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %x: i1 = icmp.eq %a, %zero
+  %v: i64 = if %x {
+    yield %one
+  } else {
+    %y: i1 = icmp.eq %b, %one
+    if %y {
+      exit 1, %zero
+    } else {
+      yield
+    }
+    yield %b
+  }
+  %c: i1 = icmp.ne %v, %zero
+  %r: i64 = if %c {
+    yield %a
+  } else {
+    yield %one
+  }
+  return %r
+}
+
+func @kept_order(%a: i64, %b: i64) -> (i64) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %x: i1 = icmp.eq %b, %zero
+  %v: i64 = if %x {
+    return %a
+  } else {
+    yield %b
+  }
+  %q: i64 = div.u.nt %a, %v
+  %u: i64 = if %x {
+    yield %one
+  } else {
+    yield %q
+  }
+  %d: i64 = div.u.nt %a, %b
+  %c: i1 = icmp.ne %u, %zero
+  %r: i64 = if %c {
+    yield %d
+  } else {
+    yield %one
+  }
+  return %r
+}

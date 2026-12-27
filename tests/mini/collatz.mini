@@ -1,0 +1,19 @@
+# steps to reach 1
+fn main(n) {
+  var steps = 0;
+  while n != 1 {
+    if n % 2 == 0 {
+      n = n / 2;
+    } else {
+      n = 3 * n + 1;
+    }
+    steps = steps + 1;
+  }
+  return steps;
+}
+
+#> 1 => 0
+#> 6 => 8
+#> 27 => 111
+#> 97 => 118
+#> 871 => 178

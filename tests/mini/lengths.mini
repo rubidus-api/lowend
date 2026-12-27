@@ -1,0 +1,15 @@
+# len of arrays passed down two calls
+fn inner(a[], b[]) {
+  return len(a) * 1000 + len(b);
+}
+fn outer(a[], b[], k) {
+  return inner(b, a) + k;
+}
+fn main(k) {
+  var x[7];
+  var y[123];
+  return outer(x, y, k);
+}
+
+#> 0 => 0x000000000001e07f
+#> 5 => 0x000000000001e084

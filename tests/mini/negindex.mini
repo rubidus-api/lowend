@@ -1,0 +1,12 @@
+# a negative index is out of range
+fn main(i) {
+  var a[4];
+  a[i] = 5;
+  return a[i] + i;
+}
+
+#> 0 => 5
+#> 3 => 8
+#> -1 => exit 9: trap 1: index out of range at negindex.mini:4
+#> 4 => exit 9: trap 1: index out of range at negindex.mini:4
+#> -9223372036854775808 => exit 9: trap 1: index out of range at negindex.mini:4

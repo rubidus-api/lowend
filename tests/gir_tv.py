@@ -1,0 +1,4037 @@
+#!/usr/bin/env python3
+"""Independent Z3-based translation validator, rule prover, and drop-cert checker for .gir.
+
+Usage:
+  python3 tests/gir_tv.py verify BEFORE.gir AFTER.gir [--func @name] [--timeout-ms N] [--require-z3]
+  python3 tests/gir_tv.py check-rules [--timeout-ms N] [--require-z3]
+  python3 tests/gir_tv.py check-certs BEFORE.gir AFTER.gir
+  python3 tests/gir_tv.py selftest [--timeout-ms N] [--require-z3]
+
+Exit codes:
+  0  proved equivalent (unsat), certificates match, or skipped because z3 is not installed
+  1  counterexample found (sat), proof unknown/timeout, certificate mismatch, or self-test failure
+  2  usage error, parse error, or --require-z3 with z3 missing
+"""
+import argparse
+import concurrent.futures
+import os
+import re
+import struct
+import sys
+import zlib
+from dataclasses import dataclass, field
+
+try:
+    import z3  # type: ignore
+    from z3 import z3util
+except ImportError:
+    z3 = None
+
+
+# ---------------------------------------------------------------------------
+# Minimal independent .gir parser (supports the full canonical syntax)
+# ---------------------------------------------------------------------------
+
+TY_INT_BITS = {"i1": 1, "i8": 8, "i16": 16, "i32": 32, "i64": 64, "i128": 128}
+ALL_INT_BITS = (1, 8, 16, 32, 64, 128)
+LANES = {"v16xi8": 8, "v8xi16": 16, "v4xi32": 32, "v2xi64": 64, "v4xf32": 32, "v2xf64": 64}  # bits of a lane
+
+
+@dataclass
+class ValDecl:
+    name: str
+    ty: str
+
+
+@dataclass
+class Node:
+    results: list[ValDecl]
+    op: str
+    args: list[str]
+    attrs: dict[str, str]
+    flags: set[str]
+    loc: str = ""
+    sym: str = ""
+    # region-specific
+    params: list[tuple[str, str, str | None]] = field(default_factory=list)  # (name, ty, init)
+    body: list["Node"] = field(default_factory=list)
+    else_body: list["Node"] = field(default_factory=list)
+    cases: list[tuple[int, list["Node"]]] = field(default_factory=list)
+    default_body: list["Node"] = field(default_factory=list)
+    exit_k: int = 0
+    raw_line: str = ""
+
+
+@dataclass
+class Func:
+    name: str
+    params: list[tuple[str, str, str]]  # (name, ty, abi_mod)
+    ret_tys: list[str]
+    attrs: set[str]
+    body: list[Node]
+    drop_certs: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Event:
+    """A call to code unknown here, or a volatile access. It happens when `act`; it sees `mem`, if that is given."""
+
+    act: object
+    parts: list
+    mem: object = None
+
+
+@dataclass
+class LoopRun:
+    """One round of a loop from any state. The k-th loops of two programs share the names of that state and of what
+    comes after them, which is right once they are entered alike and one round from there goes alike."""
+
+    act: object  # entered
+    init: list
+    mem: object  # at the entry
+    after: object = None  # the ExecState one round later
+    params: list = field(default_factory=list)  # any state: the values and the memory a round starts from
+    start: object = None
+    ends: object = None  # how it ends, and the memory it leaves
+    left: object = None
+    results: dict = field(default_factory=dict)  # by exit level: when it is left so, and the values it gives
+
+
+@dataclass
+class Module:
+    ptr_bits: int = 64
+    traps: dict[int, int] = field(default_factory=dict)  # code -> exit
+    structs: dict[str, int] = field(default_factory=dict)  # name -> size
+    aligns: dict[str, int] = field(default_factory=dict)  # name -> alignment
+    data: dict[str, bytes] = field(default_factory=dict)
+    externs: set[str] = field(default_factory=set)
+    funcs: dict[str, Func] = field(default_factory=dict)
+    drop_certs: list[str] = field(default_factory=list)
+    disjoint: set[tuple[int, int]] = field(default_factory=set)  # memory classes, both ways round
+    touched: list[tuple] = field(default_factory=list)  # (when, address, bytes, class, writes)
+    claims: list = field(default_factory=list)  # what the disjoint statements promise of this run
+    events: list["Event"] = field(default_factory=list)  # what an observer sees, in the order written
+    loops: list["LoopRun"] = field(default_factory=list)  # the loops met, in the order written
+    quots: list[tuple] = field(default_factory=list)  # (signed, a, d, a/d): divisions by a constant left as unknowns
+    cut: set[str] = field(default_factory=set)  # functions whose calls stay events (verify_modules)
+    symbols: set[str] = field(default_factory=set)  # whose address was taken
+    side: str = ""  # put into the names of what a loop carries and gives, where they are not taken to be equal
+    trace: list[tuple] = field(default_factory=list)  # ("enter", k), ("leave", k), ("event", k) as they are met
+    slots: list[tuple] = field(default_factory=list)  # (address, size, where in the source)
+    slot_plan: list[tuple] | None = None  # the slots of the other program still to be met: a slot takes its place
+    bounds: list[tuple] = field(default_factory=list)  # (place in trace, claim): each access is inside its object
+    returns: int = 0  # how many returns of the function itself were met
+    shown: set[int] = field(default_factory=set)  # slots whose address goes where it is not followed
+    highs: list[tuple] = field(default_factory=list)  # (signed, a, m, high half of a*m), for a constant m likewise
+
+
+class GirParseError(Exception):
+    pass
+
+
+TOK_RE = re.compile(
+    r"""
+    (?P<STR>"(?:\\.|[^"\\])*")
+    | (?P<SYM>@[A-Za-z0-9_.$]+|@"(?:\\.|[^"\\])*")
+    | (?P<VAL>%[A-Za-z0-9_.$]+)
+    | (?P<ST>\$[A-Za-z0-9_.$]+)
+    | (?P<LOC>![0-9]+:[0-9]+)
+    | (?P<ARROW>->)
+    | (?P<PUNCT>[(){},:=])
+    | (?P<NUM>-?0x[0-9a-fA-F_]+(?:\.[0-9a-fA-F]+)?(?:p[+-]?[0-9]+)?|-?[0-9]+|-(?:inf|nan)\b)
+    | (?P<WORD>[A-Za-z_][A-Za-z0-9_.$]*)
+    | (?P<WS>[ \t\r]+)
+    """,
+    re.VERBOSE,
+)
+
+
+def strip_comment_and_certs(line: str) -> tuple[str, str | None]:
+    in_str = False
+    esc = False
+    for i, ch in enumerate(line):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == ";":
+                cmt = line[i + 1 :].strip()
+                cert = cmt if cmt.startswith("drop:") else None
+                return line[:i].rstrip(), cert
+    return line.rstrip(), None
+
+
+def tokenize_line(text: str) -> list[tuple[str, str]]:
+    out = []
+    pos = 0
+    while pos < len(text):
+        m = TOK_RE.match(text, pos)
+        if not m:
+            raise GirParseError(f"unexpected char {text[pos]!r} in {text!r}")
+        kind = m.lastgroup
+        if kind != "WS":
+            out.append((kind, m.group(0)))
+        pos = m.end()
+    return out
+
+
+def parse_int_lit(tok: str) -> int:
+    s = tok.replace("_", "")
+    return int(s, 0)
+
+
+def parse_gir(text: str) -> Module:
+    mod = Module()
+    lines = text.splitlines()
+    raw_lines: list[tuple[int, list[tuple[str, str]], str]] = []
+    all_certs: list[tuple[int, str]] = []
+    for idx, line in enumerate(lines, 1):
+        code, cert = strip_comment_and_certs(line)
+        if cert is not None:
+            mod.drop_certs.append(cert)
+            all_certs.append((idx, cert))
+        if not code.strip():
+            continue
+        toks = tokenize_line(code)
+        if toks:
+            raw_lines.append((idx, toks, code.strip()))
+
+    i = 0
+
+    def peek_line():
+        return raw_lines[i] if i < len(raw_lines) else None
+
+    def next_line():
+        nonlocal i
+        ln = raw_lines[i]
+        i += 1
+        return ln
+
+    def parse_lhs(toks: list[tuple[str, str]]) -> tuple[list[ValDecl], int]:
+        # returns (results, index_after_eq) or ([], 0)
+        if toks[0][0] == "WORD":
+            return [], 0  # an operation that gives nothing; an "=" after it is an attribute's
+        eq_idx = -1
+        for k, (tk, tv) in enumerate(toks):
+            if tk == "PUNCT" and tv == "{":
+                break
+            if tk == "PUNCT" and tv == "(":
+                break
+            if tk == "PUNCT" and tv == "=":
+                eq_idx = k
+                break
+        if eq_idx < 0:
+            return [], 0
+        lhs = toks[:eq_idx]
+        res: list[ValDecl] = []
+        k = 0
+        while k < len(lhs):
+            tk, tv = lhs[k]
+            if tk == "ST":
+                res.append(ValDecl(tv, "st"))
+                k += 1
+            elif tk == "VAL":
+                if k + 2 >= len(lhs) or lhs[k + 1] != ("PUNCT", ":"):
+                    raise GirParseError(f"expected ': type' after {tv}")
+                res.append(ValDecl(tv, lhs[k + 2][1]))
+                k += 3
+            else:
+                raise GirParseError(f"bad LHS token {tv!r}")
+            if k < len(lhs):
+                if lhs[k] == ("PUNCT", ","):
+                    k += 1
+                else:
+                    raise GirParseError(f"expected ',' in LHS, got {lhs[k][1]!r}")
+        return res, eq_idx + 1
+
+    def parse_attrs_and_args(toks: list[tuple[str, str]]) -> tuple[list[str], dict[str, str], set[str], str]:
+        args: list[str] = []
+        attrs: dict[str, str] = {}
+        flags: set[str] = set()
+        loc = ""
+        k = 0
+        while k < len(toks):
+            tk, tv = toks[k]
+            if tk == "PUNCT" and tv == ",":
+                k += 1
+                continue
+            if tk == "LOC":
+                loc = tv
+                k += 1
+                continue
+            if tk == "WORD" and k + 2 < len(toks) and toks[k + 1] == ("PUNCT", "="):
+                attrs[tv] = toks[k + 2][1]
+                k += 3
+                continue
+            if tk == "WORD" and tv in ("volatile", "export", "cabi"):
+                flags.add(tv)
+                k += 1
+                continue
+            if tk in ("VAL", "ST", "NUM", "SYM", "WORD"):
+                args.append(tv)
+                k += 1
+                continue
+            raise GirParseError(f"unexpected operand token {(tk, tv)!r}")
+        return args, attrs, flags, loc
+
+    def parse_block() -> list[Node]:
+        nonlocal i
+        nodes: list[Node] = []
+        while i < len(raw_lines):
+            lno, toks, rtxt = peek_line()
+            if toks[0] == ("PUNCT", "}"):
+                if len(toks) > 1 and toks[1] == ("WORD", "else"):
+                    # Keep the trailing 'else {' token stream for the enclosing 'if'
+                    raw_lines[i] = (lno, toks[1:], rtxt[1:].strip())
+                else:
+                    next_line()
+                return nodes
+            next_line()
+            res, pos = parse_lhs(toks)
+            if pos >= len(toks):
+                raise GirParseError(f"line {lno}: empty RHS")
+            op_tok = toks[pos]
+            op = op_tok[1]
+            rest = toks[pos + 1 :]
+
+            if op == "if":
+                # if %cond [!loc] {
+                if not rest or rest[-1] != ("PUNCT", "{"):
+                    raise GirParseError(f"line {lno}: expected '{{' after if")
+                cond_toks = rest[:-1]
+                cond_args, attrs, flags, loc = parse_attrs_and_args(cond_toks)
+                then_b = parse_block()
+                else_b: list[Node] = []
+                # check '} else {'
+                if i < len(raw_lines):
+                    nxt_toks = raw_lines[i][1]
+                    if nxt_toks and nxt_toks[0] == ("WORD", "else"):
+                        next_line()
+                        else_b = parse_block()
+                nodes.append(
+                    Node(res, "if", cond_args, attrs, flags, loc, body=then_b, else_body=else_b, raw_line=rtxt)
+                )
+                continue
+
+            if op == "block":
+                if not rest or rest[-1] != ("PUNCT", "{"):
+                    raise GirParseError(f"line {lno}: expected '{{' after block")
+                _, attrs, flags, loc = parse_attrs_and_args(rest[:-1])
+                b = parse_block()
+                nodes.append(Node(res, "block", [], attrs, flags, loc, body=b, raw_line=rtxt))
+                continue
+
+            if op == "loop":
+                if not rest or rest[-1] != ("PUNCT", "{"):
+                    raise GirParseError(f"line {lno}: expected '{{' after loop")
+                hdr = rest[:-1]
+                params: list[tuple[str, str, str | None]] = []
+                loc = ""
+                if hdr and hdr[-1][0] == "LOC":
+                    loc = hdr[-1][1]
+                    hdr = hdr[:-1]
+                if hdr and hdr[0] == ("PUNCT", "("):
+                    if hdr[-1] != ("PUNCT", ")"):
+                        raise GirParseError(f"line {lno}: missing ')' in loop header")
+                    inner = hdr[1:-1]
+                    k = 0
+                    while k < len(inner):
+                        ptk, ptv = inner[k]
+                        if ptk == "ST":
+                            if k + 2 >= len(inner) or inner[k + 1] != ("PUNCT", "="):
+                                raise GirParseError(f"line {lno}: bad loop state param")
+                            params.append((ptv, "st", inner[k + 2][1]))
+                            k += 3
+                        elif ptk == "VAL":
+                            if k + 4 >= len(inner) or inner[k + 1] != ("PUNCT", ":") or inner[k + 3] != ("PUNCT", "="):
+                                raise GirParseError(f"line {lno}: bad loop value param")
+                            params.append((ptv, inner[k + 2][1], inner[k + 4][1]))
+                            k += 5
+                        else:
+                            raise GirParseError(f"line {lno}: bad loop header token {ptv!r}")
+                        if k < len(inner):
+                            if inner[k] == ("PUNCT", ","):
+                                k += 1
+                            else:
+                                raise GirParseError(f"line {lno}: expected ',' in loop header")
+                b = parse_block()
+                nodes.append(Node(res, "loop", [], {}, set(), loc, params=params, body=b, raw_line=rtxt))
+                continue
+
+            if op == "switch":
+                if not rest or rest[-1] != ("PUNCT", "{"):
+                    raise GirParseError(f"line {lno}: expected '{{' after switch")
+                sw_args, attrs, flags, loc = parse_attrs_and_args(rest[:-1])
+                cases: list[tuple[int, list[Node]]] = []
+                default_b: list[Node] = []
+                while i < len(raw_lines):
+                    ctoks = raw_lines[i][1]
+                    if ctoks == [("PUNCT", "}")]:
+                        next_line()
+                        break
+                    if ctoks[0] == ("WORD", "case"):
+                        next_line()
+                        cv = parse_int_lit(ctoks[1][1])
+                        cb = parse_block()
+                        cases.append((cv, cb))
+                    elif ctoks[0] == ("WORD", "default"):
+                        next_line()
+                        default_b = parse_block()
+                    else:
+                        raise GirParseError(f"line {raw_lines[i][0]}: expected case/default in switch")
+                nodes.append(
+                    Node(
+                        res,
+                        "switch",
+                        sw_args,
+                        attrs,
+                        flags,
+                        loc,
+                        cases=cases,
+                        default_body=default_b,
+                        raw_line=rtxt,
+                    )
+                )
+                continue
+
+            if op in ("call", "tailcall", "calli", "calli.c"):
+                sym = ""
+                idx = 0
+                if idx < len(rest) and rest[idx][0] in ("SYM", "VAL"):
+                    sym = rest[idx][1]
+                    idx += 1
+                args: list[str] = []
+                attrs: dict[str, str] = {}
+                loc = ""
+                if idx < len(rest) and rest[idx] == ("PUNCT", "("):
+                    end = idx + 1
+                    while end < len(rest) and rest[end] != ("PUNCT", ")"):
+                        end += 1
+                    if end >= len(rest):
+                        raise GirParseError(f"line {lno}: unclosed '(' in {op}")
+                    inner = rest[idx + 1 : end]
+                    k = 0
+                    while k < len(inner):
+                        itk, itv = inner[k]
+                        if itk == "PUNCT" and itv == ",":
+                            k += 1
+                            continue
+                        if itk in ("VAL", "ST"):
+                            args.append(itv)
+                            k += 1
+                            while k < len(inner) and inner[k] != ("PUNCT", ","):
+                                # skip sext/zext/byval/sret modifiers for core TV
+                                if inner[k][1] in ("byval", "sret") and k + 1 < len(inner):
+                                    k += 2
+                                else:
+                                    k += 1
+                        else:
+                            k += 1
+                    tail = rest[end + 1 :]
+                    _, attrs, _, loc = parse_attrs_and_args(tail)
+                    attrs["passed"] = " ".join(v for k, v in inner if k not in ("VAL", "ST"))  # commas, sext, byval @S ...
+                nodes.append(Node(res, op, args, attrs, set(), loc, sym=sym, raw_line=rtxt))
+                continue
+
+            if op == "exit":
+                # exit K [, args...]
+                if not rest or rest[0][0] != "NUM":
+                    raise GirParseError(f"line {lno}: expected depth after exit")
+                ek = parse_int_lit(rest[0][1])
+                args, attrs, flags, loc = parse_attrs_and_args(rest[1:])
+                nodes.append(Node(res, "exit", args, attrs, flags, loc, exit_k=ek, raw_line=rtxt))
+                continue
+
+            if op == "yield":
+                args, attrs, flags, loc = parse_attrs_and_args(rest)
+                nodes.append(Node(res, "exit", args, attrs, flags, loc, exit_k=0, raw_line=rtxt))
+                continue
+
+            if op == "else":
+                # handled by 'if', push back not expected
+                raise GirParseError(f"line {lno}: stray else")
+
+            args, attrs, flags, loc = parse_attrs_and_args(rest)
+            nodes.append(Node(res, op, args, attrs, flags, loc, raw_line=rtxt))
+        raise GirParseError("unexpected EOF inside block")
+
+    while i < len(raw_lines):
+        lno, toks, rtxt = next_line()
+        head = toks[0][1]
+        if head == "gir":
+            for tk, tv in toks[1:]:
+                if tv.startswith("ptrbits=") or (tk == "WORD" and tv == "ptrbits"):
+                    pass
+            for k in range(1, len(toks)):
+                if toks[k] == ("WORD", "ptrbits") and k + 2 < len(toks) and toks[k + 1] == ("PUNCT", "="):
+                    mod.ptr_bits = parse_int_lit(toks[k + 2][1])
+        elif head == "file":
+            continue
+        elif head == "trap":
+            code = parse_int_lit(toks[1][1])
+            ev = 0
+            for k in range(2, len(toks)):
+                if toks[k] == ("WORD", "exit") and k + 2 < len(toks) and toks[k + 1] == ("PUNCT", "="):
+                    ev = parse_int_lit(toks[k + 2][1])
+            mod.traps[code] = ev
+        elif head == "disjoint":
+            a, b = parse_int_lit(toks[1][1]), parse_int_lit(toks[2][1])
+            mod.disjoint |= {(a, b), (b, a)}
+        elif head == "struct":
+            sname = toks[1][1]
+            sz = 0
+            for k in range(2, len(toks)):
+                if toks[k] == ("WORD", "size") and k + 2 < len(toks) and toks[k + 1] == ("PUNCT", "="):
+                    sz = parse_int_lit(toks[k + 2][1])
+                if toks[k] == ("WORD", "align") and k + 2 < len(toks) and toks[k + 1] == ("PUNCT", "="):
+                    mod.aligns[sname] = parse_int_lit(toks[k + 2][1])
+            mod.structs[sname] = sz
+        elif head == "data":
+            dname = toks[1][1]
+            raw = b""
+            for tk, tv in toks[2:]:
+                if tk == "STR":
+                    raw = bytes(tv[1:-1], "latin1")
+            mod.data[dname] = raw
+        elif head == "extern":
+            mod.externs.add(toks[1][1])
+        elif head == "func":
+            fname = toks[1][1]
+            # find params (...)
+            pstart = 2
+            pend = pstart + 1
+            while pend < len(toks) and toks[pend] != ("PUNCT", ")"):
+                pend += 1
+            params: list[tuple[str, str, str]] = []
+            inner = toks[pstart + 1 : pend]
+            k = 0
+            while k < len(inner):
+                if inner[k] == ("PUNCT", ","):
+                    k += 1
+                    continue
+                if inner[k][0] == "ST":
+                    params.append((inner[k][1], "st", ""))
+                    k += 1
+                elif inner[k][0] == "VAL":
+                    vn = inner[k][1]
+                    vt = inner[k + 2][1]
+                    k += 3
+                    mod_str = ""
+                    if k < len(inner) and inner[k][1] in ("byval", "sret"):
+                        mod_str = f"{inner[k][1]} {inner[k + 1][1]}"
+                        k += 2
+                    params.append((vn, vt, mod_str))
+                else:
+                    k += 1
+            ret_tys: list[str] = []
+            fattrs: set[str] = set()
+            k = pend + 1
+            if k < len(toks) and toks[k] == ("ARROW", "->"):
+                k += 1
+                if toks[k] == ("PUNCT", "("):
+                    k += 1
+                    while k < len(toks) and toks[k] != ("PUNCT", ")"):
+                        if toks[k] != ("PUNCT", ","):
+                            ret_tys.append(toks[k][1])
+                        k += 1
+                    k += 1
+            while k < len(toks) and toks[k] != ("PUNCT", "{"):
+                if toks[k][0] == "WORD":
+                    fattrs.add(toks[k][1])
+                k += 1
+            if toks[-1] != ("PUNCT", "{"):
+                raise GirParseError(f"line {lno}: expected '{{' in func {fname}")
+            body = parse_block()
+            end_lno = raw_lines[i - 1][0] if i > 0 else lno
+            fn_certs = [c for clno, c in all_certs if lno <= clno <= end_lno]
+            mod.funcs[fname] = Func(fname, params, ret_tys, fattrs, body, fn_certs)
+        else:
+            raise GirParseError(f"line {lno}: unknown top-level keyword {head!r}")
+    return mod
+
+
+def one_value(fn: Func) -> int:
+    """Leaves out the loop parameters and the results of regions that are one value whichever way they came; what
+    asks for one asks for that value instead. How many went.
+
+    Why that is right: let every value given for p, at the entry and by each `next` (or by each exit, for a
+    result), be v, or p itself, or something shown equal to v before. Then p is v at the first round, and at
+    every later one if it was so in the round before. v is taken only from a region around the one p belongs to:
+    it stands still while the loop goes round, and is seen wherever p was."""
+    home: dict[str, tuple] = {v: () for v, _, _ in fn.params}  # the regions a value lies in, outermost first
+    given: dict[str, set[str]] = {}  # a parameter or result: what is given for it
+    around: dict[str, tuple] = {}  # and the regions around the node it belongs to
+    ends: list[tuple[Node, list[str]]] = []  # an exit or next, and the names it gives values for
+    owners: list[Node] = []
+    twice = False
+
+    def name(v: str, at: tuple) -> None:
+        nonlocal twice
+        twice |= v in home
+        home[v] = at
+
+    def walk(nodes: list[Node], at: tuple, outer: list[Node]) -> None:
+        for nd in nodes:
+            if nd.op in ("exit", "next"):
+                to = outer[-1 - nd.exit_k]
+                names = [p for p, _, _ in to.params] if nd.op == "next" else [r.name for r in to.results]
+                assert len(names) == len(nd.args), nd.raw_line
+                ends.append((nd, names))
+                for p, v in zip(names, nd.args):
+                    given.setdefault(p, set()).add(v)
+            for r in nd.results:
+                name(r.name, at)
+            arms = [nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)]
+            if nd.op not in ("if", "block", "loop", "switch"):
+                continue
+            owners.append(nd)
+            for r in nd.results:
+                around[r.name] = at
+            for i, arm in enumerate(arms):
+                here = (*at, (len(owners), i))
+                if i == 0:
+                    for p, _, v in nd.params:
+                        name(p, here)
+                        given.setdefault(p, set()).add(v)
+                        around[p] = at
+                walk(arm, here, [*outer, nd])
+
+    walk(fn.body, (), [])
+    if twice:
+        return 0
+    is_: dict[str, str] = {}
+
+    def of(v: str) -> str:
+        while v in is_:
+            v = is_[v]
+        return v
+
+    found = True
+    while found:
+        found = False
+        for p, vs in given.items():
+            if p in is_ or p.startswith("$"):
+                continue
+            rest = {of(v) for v in vs} - {p}
+            if len(rest) == 1 and home[v := rest.pop()] == around[p][: len(home[v])]:
+                is_[p], found = v, True
+
+    for nd, names in ends:
+        nd.args = [v for p, v in zip(names, nd.args) if p not in is_]
+    for nd in owners:
+        nd.results = [r for r in nd.results if r.name not in is_]
+        nd.params = [(p, t, of(v)) for p, t, v in nd.params if p not in is_]
+
+    def rename(nodes: list[Node]) -> None:
+        for nd in nodes:
+            nd.args = [of(v) for v in nd.args]
+            nd.sym = of(nd.sym)  # calli: the address
+            for arm in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)):
+                rename(arm)
+
+    rename(fn.body)
+    return len(is_)
+
+
+# ---------------------------------------------------------------------------
+# Certificate checker (independent drop: vs removed trapif count)
+# ---------------------------------------------------------------------------
+
+def count_ops_in_nodes(nodes: list[Node], target: str) -> int:
+    c = 0
+    for nd in nodes:
+        if nd.op == target:
+            c += 1
+        c += count_ops_in_nodes(nd.body, target)
+        c += count_ops_in_nodes(nd.else_body, target)
+        for _, cb in nd.cases:
+            c += count_ops_in_nodes(cb, target)
+        c += count_ops_in_nodes(nd.default_body, target)
+    return c
+
+
+def check_drops(before: Module, after: Module, drops: str) -> tuple[bool, str]:
+    """The checks gone from each function are as many as the lines `lowend opt --no-pass inline --drops`
+    wrote for it: neither count is taken from the other. (Inlining copies checks, so it is left off.)"""
+    said: dict[str, int] = {}
+    for line in drops.splitlines():
+        m = re.fullmatch(r'drop: (@(?:"(?:[^"\\\\]|\\\\.)*"|\S+)) trapif code=\d+(?: at .+?)?: .+', line)
+        if not m:
+            return False, f"check-certs: FAIL\n  not a drop: line: {line}"
+        said[m[1]] = said.get(m[1], 0) + 1
+    msgs = [f"a drop: line names {f}, which BEFORE does not have" for f in said if f not in before.funcs]
+    for fname, bf in before.funcs.items():
+        if fname not in after.funcs:
+            msgs.append(f"{fname}: missing in AFTER")
+            continue
+        gone = count_ops_in_nodes(bf.body, "trapif") - count_ops_in_nodes(after.funcs[fname].body, "trapif")
+        if gone != said.get(fname, 0):
+            msgs.append(f"{fname}: {gone} trapif(s) gone, {said.get(fname, 0)} drop: line(s)")
+    if msgs:
+        return False, "check-certs: FAIL\n  " + "\n  ".join(msgs)
+    return True, f"check-certs: ok ({sum(said.values())} dropped)"
+
+
+def check_certs(before: Module, after: Module) -> tuple[bool, str]:
+    msgs = []
+    ok = True
+    for fname, bf in before.funcs.items():
+        if fname not in after.funcs:
+            msgs.append(f"{fname}: missing in AFTER")
+            ok = False
+            continue
+        af = after.funcs[fname]
+        b_cnt = count_ops_in_nodes(bf.body, "trapif")
+        a_cnt = count_ops_in_nodes(af.body, "trapif")
+        if a_cnt < b_cnt:
+            removed = b_cnt - a_cnt
+            certs = len(af.drop_certs)
+            if certs < removed:
+                msgs.append(f"{fname}: removed {removed} trapif(s) but only {certs} drop: certificate(s)")
+                ok = False
+    if ok:
+        return True, "check-certs: ok"
+    return False, "check-certs: FAIL\n  " + "\n  ".join(msgs)
+
+
+# ---------------------------------------------------------------------------
+# Z3 SMT translation validator
+# ---------------------------------------------------------------------------
+
+def require_z3(flag: bool) -> bool:
+    if z3 is not None:
+        return True
+    if flag:
+        print("gir_tv: z3 Python bindings not installed (--require-z3)", file=sys.stderr)
+        sys.exit(2)
+    print("gir_tv: skipped (no z3)")
+    return False
+
+
+def bv_val(v: int, bits: int):
+    return z3.BitVecVal(v & ((1 << bits) - 1), bits)
+
+
+def z3_clz(x, bits: int):
+    res = bv_val(bits, bits)
+    for i in range(bits):
+        bit = z3.Extract(i, i, x)
+        res = z3.If(bit == 1, bv_val(bits - 1 - i, bits), res)
+    return res
+
+
+def z3_ctz(x, bits: int):
+    res = bv_val(bits, bits)
+    for i in range(bits - 1, -1, -1):
+        bit = z3.Extract(i, i, x)
+        res = z3.If(bit == 1, bv_val(i, bits), res)
+    return res
+
+
+def z3_popcnt(x, bits: int):
+    acc = bv_val(0, bits)
+    for i in range(bits):
+        acc = acc + z3.ZeroExt(bits - 1, z3.Extract(i, i, x))
+    return acc
+
+
+def z3_bswap(x, bits: int):
+    if bits <= 8:
+        return x
+    nbytes = bits // 8
+    parts = [z3.Extract(8 * (i + 1) - 1, 8 * i, x) for i in range(nbytes)]
+    return z3.Concat(*parts)
+
+
+# Memory is a set of objects, as in lowend run (src/g_run.h): a pointer belongs to the object it was made from, and
+# an access lies inside that object, aligned as it says. So every memory is looked at one object at a time: a slot,
+# named by its address, or OUT, all that is no slot of the function at hand. Pointers whose object is not known here
+# (loaded, chosen, given by unknown code) have the root None and are asked which object they are in. Of BEFORE all
+# this is assumed, for a program that breaks it has no meaning to keep; of AFTER it is to be proved (`bound`).
+OUT = -1
+SLOTS: dict[int, int] = {}  # address -> size, of the slots of both programs
+WRITES: dict[int, tuple] = {}  # what a memory made here is: (itself, the one before, what was done, ...)
+LOADS: dict[tuple, tuple] = {}
+
+
+def made(mem, *how):
+    m = z3.FreshConst(mem.sort(), "mem")
+    WRITES[m.get_id()] = m, mem, *how
+    return m
+
+
+def z3_store(mem, addr, val, nbytes: int, root: int | None = OUT, align: int = 1):
+    if val.size() < 8 * nbytes:
+        val = z3.ZeroExt(8 * nbytes - val.size(), val)
+    return made(mem, "store", addr, nbytes, val, root, align)
+
+
+def z3_fill_mem(mem, addr, byte_val, size: int, root: int | None = OUT):
+    return made(mem, "fill", addr, size, byte_val, root, 1)
+
+
+def z3_copy_mem(mem, dst, src, size: int, root: int | None = OUT, src_root: int | None = OUT):
+    return made(mem, "copy", dst, size, src, root, src_root)
+
+
+def apart(addr, to) -> int | None:
+    """addr - to, where that is the same number for every input."""
+    if z3.eq(addr, to):
+        return 0
+    d = const_of(z3.simplify(addr - to))
+    return d if d is None or d < 1 << (addr.size() - 1) else d - (1 << addr.size())
+
+
+def low_bits(v, shift, bits: int):
+    """The bits of v from 8*shift up; shift is an address term or a number."""
+    if isinstance(shift, int):
+        return z3.Extract(8 * shift + bits - 1, 8 * shift, v)
+    by = z3.ZeroExt(v.size() - shift.size(), shift) if v.size() > shift.size() else z3.Extract(v.size() - 1, 0, shift)
+    return z3.Extract(bits - 1, 0, z3.LShR(v, 8 * by))
+
+
+def z3_load(mem, addr, nbytes: int, root: int | None = OUT, align: int = 1):
+    """The bytes at addr, which lie in the object root, as one value."""
+    at = const_of(addr)
+    if at is not None:
+        align = at & -at if at else 1 << 20
+    if root is None:
+        if at is not None:
+            return z3_load(mem, addr, nbytes, next((o for o, n in SLOTS.items() if o <= at < o + n), OUT), align)
+        out = z3_load(mem, addr, nbytes, OUT, align)
+        for o, n in SLOTS.items():
+            out = z3.If(z3.ULT(addr - o, bv_val(n, addr.size())), z3_load(mem, addr, nbytes, o, align), out)
+        return out
+    key = mem.get_id(), addr.get_id(), nbytes, root, align
+    if key not in LOADS:
+        LOADS[key] = z3_look(mem, addr, nbytes, root, align), mem, addr  # these two too, so that the numbers stay theirs
+    return LOADS[key][0]
+
+
+def z3_look(mem, addr, nb: int, root: int, align: int):
+    while True:
+        if z3.is_app_of(mem, z3.Z3_OP_ITE):
+            c, a, b = mem.children()
+            x, y = z3_load(a, addr, nb, root, align), z3_load(b, addr, nb, root, align)
+            return x if z3.eq(x, y) else z3.If(c, x, y)
+        w = WRITES.get(mem.get_id())
+        if w is None:
+            return base_load(str(mem), addr, nb, root, align)
+        _, before, how, *more = w
+        if how == "code":  # what is not known here may change all but the slots it was never shown
+            name, shown = more
+            if root == OUT or root in shown:
+                return base_load(name, addr, nb, root, align)
+            mem = before
+            continue
+        to, n, val, to_root, to_align = more
+        d = apart(addr, to)
+        if (to_root is not None and to_root != root) or (d is not None and (d <= -nb or d >= n)):
+            mem = before
+            continue
+        break
+    whole = how == "fill" and root != OUT and const_of(to) == root and n == SLOTS[root]
+    if how == "fill" and (whole or (d is not None and 0 <= d <= n - nb)):
+        return val if nb == 1 else z3.Concat(*[val] * nb)
+    if how == "store" and d is not None and 0 <= d <= n - nb:
+        return val if n == nb else low_bits(val, d, 8 * nb)
+    rest = lambda: z3_load(before, addr, nb, root, align)
+    if how == "store" and align >= nb and to_align >= n:  # two aligned accesses lie apart, or one in the other
+        if nb == n:
+            return z3.If(addr == to, val, rest())
+        if nb < n:
+            return z3.If(addr & ~bv_val(n - 1, addr.size()) == to, low_bits(val, addr & (n - 1), 8 * nb), rest())
+        by = to & (nb - 1)
+        by = 8 * (z3.ZeroExt(8 * nb - by.size(), by) if 8 * nb > by.size() else z3.Extract(8 * nb - 1, 0, by))
+        part, ones = z3.ZeroExt(8 * (nb - n), val) << by, bv_val((1 << 8 * n) - 1, 8 * nb) << by
+        return z3.If(to & ~bv_val(nb - 1, addr.size()) == addr, (rest() & ~ones) | part, rest())
+    if nb > 1:
+        return z3.Concat(*(z3_load(mem, addr + k, 1, root, 1) for k in reversed(range(nb))))
+    inside = z3.ULT(addr - to, bv_val(n, addr.size()))
+    if how == "store":
+        return z3.If(inside, low_bits(val, addr - to, 8) if n > 1 else val, rest())
+    if how == "fill":
+        return z3.If(inside, val, rest())
+    return z3.If(inside, z3_load(before, val + (addr - to), 1, to_align, 1), rest())  # copy: its last is the source's root
+
+
+def pieces_of(name: str, root: int) -> list:
+    """A small slot in a memory of any content: one name for each eight bytes, or each byte."""
+    step = 8 if SLOTS[root] % 8 == 0 else 1
+    return [z3.BitVec(f"{name}_{root + o:x}", 8 * step) for o in range(0, SLOTS[root], step)]
+
+
+def base_load(name: str, addr, nb: int, root: int, align: int):
+    """The same from the memory of that name, of which nothing is known: an array of eight bytes at each multiple of 8."""
+    pb = addr.size()
+    if root != OUT and 0 < SLOTS[root] <= 64:
+        ps, d = pieces_of(name, root), apart(addr, bv_val(root, pb))
+        step = ps[0].size() // 8
+        if d is None and nb == step and align >= nb:
+            out = ps[-1]
+            for k in reversed(range(len(ps) - 1)):
+                out = z3.If(addr == root + k * step, ps[k], out)
+            return out
+        if d is not None and nb == step and d % step == 0 and 0 <= d < SLOTS[root]:
+            return ps[d // step]
+        full = z3.Concat(*reversed(ps)) if len(ps) > 1 else ps[0]
+        if d is None:
+            return low_bits(z3.ZeroExt(8 * nb, full), addr - root, 8 * nb)
+        return low_bits(full, d, 8 * nb) if 0 <= d <= SLOTS[root] - nb else bv_val(0, 8 * nb)  # outside: `bound` fails
+    words = z3.Array(name if root == OUT else f"{name}@{root:x}", z3.BitVecSort(pb), z3.BitVecSort(64))
+    if nb % 8 == 0 and align >= 8:
+        ws = [z3.Select(words, addr + 8 * k if k else addr) for k in range(nb // 8)]
+        return ws[0] if len(ws) == 1 else z3.Concat(*reversed(ws))
+    if nb < 8 and align >= nb:
+        return low_bits(z3.Select(words, addr & ~bv_val(7, pb)), addr & 7, 8 * nb)
+    return z3.Concat(*(base_load(name, addr + k, 1, root, 1) for k in reversed(range(nb))))
+
+
+def bound(mod: "Module", act, addr, nb: int, root: int | None, align: int = 1) -> None:
+    """An access of nb bytes when act: inside its object and aligned."""
+    pb = addr.size()
+    lo, hi, _ = region_of(pb)
+
+    def inside(o: int):
+        if o == OUT:
+            return z3.Or(z3.ULE(addr, bv_val(lo - nb, pb)), z3.UGE(addr, bv_val(hi, pb)))
+        return z3.ULE(addr - o, bv_val(SLOTS[o] - nb, pb)) if SLOTS[o] >= nb else z3.BoolVal(False)
+
+    ok = inside(root) if root is not None else z3.Or(inside(OUT), *(inside(o) for o in SLOTS))
+    if align > 1:
+        ok = z3.And(ok, z3.Extract(align.bit_length() - 2, 0, addr) == 0)
+    if not z3.is_true(z3.simplify(ok)):
+        mod.bounds.append((len(mod.trace), z3.Implies(act, ok)))
+
+
+def region_of(pb: int) -> tuple[int, int, int]:
+    """Where slots are: from, to, and from where those only AFTER has."""
+    return (0x4000_0000_0000_0000, 0x4000_0000_3000_0000, 0x4000_0000_2000_0000) if pb == 64 else (0x4000_0000, 0x5000_0000, 0x4800_0000)
+
+
+@dataclass
+class ExecState:
+    env: dict[str, object]
+    tys: dict[str, str]
+    mem: object
+    trapped: object
+    trap_code: object
+    returned: object
+    ret_vals: list[object]
+    exited: object
+    exits: dict[int, tuple]  # by how many regions are still to be left: when, and the values carried
+    nexted: object
+    next_vals: list[object]
+
+    def clone(self) -> "ExecState":
+        return ExecState(
+            dict(self.env),
+            dict(self.tys),
+            self.mem,
+            self.trapped,
+            self.trap_code,
+            self.returned,
+            list(self.ret_vals),
+            self.exited,
+            dict(self.exits),
+            self.nexted,
+            list(self.next_vals),
+        )
+
+
+def active_cond(st: ExecState):
+    return z3.And(z3.Not(st.trapped), z3.Not(st.returned), z3.Not(st.exited), z3.Not(st.nexted))
+
+
+def facts_of(act) -> list[tuple]:
+    """What is so wherever `act` is: (a condition met in it, true or false)."""
+    out, todo = {}, [(z3.simplify(act), True)]
+    while todo:
+        f, yes = todo.pop()
+        if z3.is_not(f):
+            todo.append((f.arg(0), not yes))
+        elif (z3.is_and(f) and yes) or (z3.is_or(f) and not yes):
+            todo += [(g, yes) for g in f.children()]
+        elif not z3.is_true(f) and not z3.is_false(f):
+            out[f.get_id()] = f, z3.BoolVal(yes)
+    return list(out.values())
+
+
+def where(act, v):
+    """v, which nothing asks for but where `act` is, without the conditions that are settled there."""
+    known = facts_of(act)
+    for _ in range(3):
+        w = z3.simplify(z3.substitute(z3.simplify(v), *known))
+        if z3.eq(v, w):
+            break
+        v = w
+    return v
+
+
+def ty_bits(ty: str, ptr_bits: int) -> int:
+    if ty == "ptr":
+        return ptr_bits
+    if ty == "f32":
+        return 32
+    if ty == "f64":
+        return 64
+    if ty in TY_INT_BITS:
+        return TY_INT_BITS[ty]
+    if ty in LANES:
+        return 128
+    raise ValueError(f"unsupported type {ty!r}")
+
+
+def ty_bytes(ty: str, ptr_bits: int) -> int:
+    return max(1, (ty_bits(ty, ptr_bits) + 7) // 8)
+
+
+def merge_expr(cond, a, b):
+    if a is b:
+        return a
+    if isinstance(a, bool) and isinstance(b, bool):
+        return z3.If(cond, z3.BoolVal(a), z3.BoolVal(b))
+    return z3.If(cond, a, b)
+
+
+def merge_lists(cond, la: list, lb: list) -> list:
+    n = max(len(la), len(lb))
+    out = []
+    for k in range(n):
+        va = la[k] if k < len(la) else bv_val(0, 64)
+        vb = lb[k] if k < len(lb) else bv_val(0, 64)
+        if va.sort() != vb.sort():
+            # pad mismatched sorts defensively
+            out.append(va)
+        else:
+            out.append(z3.If(cond, va, vb))
+    return out
+
+
+def add_exit(st: ExecState, level: int, when, vals: list) -> None:
+    if level in st.exits:
+        before, old = st.exits[level]
+        st.exits[level] = z3.Or(before, when), merge_lists(when, vals, old)
+    else:
+        st.exits[level] = when, vals
+
+
+def give_back(mod: "Module", st: ExecState, act, vals: list, up: int | None) -> None:
+    """A return; see `up` of exec_nodes."""
+    if up is None:
+        mod.returns += 1
+        st.ret_vals = merge_lists(act, vals, st.ret_vals)
+        st.returned = z3.Or(st.returned, act)
+    else:
+        add_exit(st, up, act, vals)
+        st.exited = z3.Or(st.exited, act)
+
+
+def end_region(st: ExecState, nd: Node, inside: list[ExecState], act) -> None:
+    """After a block, or the arms of an `if`: what left just it gives its results, what leaves more goes on out."""
+    gone = ExecState({}, {}, None, None, None, None, [], None, {}, None, [])
+    for one in inside:
+        for level, (when, vals) in one.exits.items():
+            add_exit(gone, level, when, vals)
+    _, vals = gone.exits.pop(0, (None, []))
+    for r, v in zip([r for r in nd.results if r.ty != "st"], vals):
+        st.env[r.name], st.tys[r.name] = v, r.ty
+    for level, (when, vals) in gone.exits.items():
+        add_exit(st, level - 1, z3.And(act, when), vals)
+        st.exited = z3.Or(st.exited, z3.And(act, when))
+
+
+def merge_states(cond, a: ExecState, b: ExecState) -> ExecState:
+    env = dict(a.env)
+    tys = dict(a.tys)
+    for k, vb in b.env.items():
+        if k in a.env and a.env[k].sort() == vb.sort():
+            env[k] = z3.If(cond, a.env[k], vb)
+        elif k not in env:
+            env[k] = vb
+            tys[k] = b.tys[k]
+    return ExecState(
+        env=env,
+        tys=tys,
+        mem=z3.If(cond, a.mem, b.mem),
+        trapped=z3.If(cond, a.trapped, b.trapped),
+        trap_code=z3.If(cond, a.trap_code, b.trap_code),
+        returned=z3.If(cond, a.returned, b.returned),
+        ret_vals=merge_lists(cond, a.ret_vals, b.ret_vals),
+        exited=z3.BoolVal(False),
+        exits={},
+        nexted=z3.If(cond, a.nexted, b.nexted),
+        next_vals=merge_lists(cond, a.next_vals, b.next_vals),
+    )
+
+
+def float_bits(tok: str, bits: int) -> int:
+    """The bits of a float literal as .gir writes them (every one is exact in its type)."""
+    m = re.fullmatch(r"(-?)nan(?::(0x[0-9a-fA-F]+))?", tok)
+    if m:
+        frac, top = (52, 0x7FF) if bits == 64 else (23, 0xFF)
+        return (int(m[1] == "-") << (bits - 1)) | (top << frac) | (int(m[2], 16) if m[2] else 1 << (frac - 1))
+    v = float(tok) if tok.lstrip("-") == "inf" else float.fromhex(tok)
+    return int.from_bytes(struct.pack(">d" if bits == 64 else ">f", v), "big")
+
+
+def unknown_fn(name: str, args: list, out):
+    """What a float operation gives: some function of the bits it is given, the same in both programs. No pass
+    rewrites floats, so nothing more has to be known of them; a rewrite that needed more would be refused."""
+    return z3.Function(name + "".join(f"_{a.size()}" for a in args), *[a.sort() for a in args], out)(*args)
+
+
+BLURS: dict[int, tuple] = {}
+
+
+def blurred(f):
+    """f with its products and divisions, but for multiples by a number of one or two bits, made unknown functions
+    of what they are given. What holds for any such function holds for these; what does not may still hold."""
+    todo = [f]
+    while todo:
+        g = todo[-1]
+        if g.get_id() in BLURS:
+            todo.pop()
+            continue
+        if not z3.is_app(g) or g.num_args() == 0:
+            BLURS[g.get_id()] = g, g
+            continue
+        kids = g.children()
+        wait = [k for k in kids if k.get_id() not in BLURS]
+        if wait:
+            todo += wait
+            continue
+        new, kind = [BLURS[k.get_id()][1] for k in kids], g.decl().kind()
+        hard = kind in DIV_KINDS
+        if kind == z3.Z3_OP_BMUL:
+            few = [k for k in new if z3.is_bv_value(k) and min(k.as_long().bit_count(), (-k.as_long() % (1 << k.size())).bit_count()) <= 2]
+            hard = len(new) - len(few) > 1 or not few
+            new.sort(key=lambda k: k.get_id())  # in either order the same
+        out = unknown_fn(f"blur_{kind}_{len(new)}", new, g.sort()) if hard else g.decl()(*new) if any(not z3.eq(a, b) for a, b in zip(kids, new)) else g
+        BLURS[g.get_id()] = g, out
+    return BLURS[f.get_id()][1]
+
+
+DIV_KINDS = {} if z3 is None else {  # (signed, remainder)
+    z3.Z3_OP_BSDIV: (True, False), z3.Z3_OP_BSDIV_I: (True, False), z3.Z3_OP_BUDIV: (False, False), z3.Z3_OP_BUDIV_I: (False, False),
+    z3.Z3_OP_BSREM: (True, True), z3.Z3_OP_BSREM_I: (True, True), z3.Z3_OP_BUREM: (False, True), z3.Z3_OP_BUREM_I: (False, True)}
+
+
+def divided_by_known(mod: "Module", f, seen: dict):
+    """f with each division whose divisor has turned out a constant written as eval_div writes one."""
+    todo = [f]
+    while todo:
+        g = todo[-1]
+        if g.get_id() in seen:
+            todo.pop()
+            continue
+        wait = [k for k in g.children() if k.get_id() not in seen]
+        if wait:
+            todo += wait
+            continue
+        kids = g.children()
+        new = [seen[k.get_id()][1] for k in kids]
+        out = g.decl()(*new) if any(not z3.eq(a, b) for a, b in zip(kids, new)) else g
+        how = DIV_KINDS.get(g.decl().kind()) if len(new) == 2 else None
+        if how and z3.is_bv_value(new[1]) and new[1].as_long():
+            out = eval_div(mod, how[0], new[0], new[1], how[1])
+        seen[g.get_id()] = g, out
+    return seen[f.get_id()][1]
+
+
+def const_of(x) -> int | None:
+    x = z3.simplify(x)
+    return x.as_long() if z3.is_bv_value(x) else None
+
+
+def mul_high(signed: bool, a, b):
+    ext = z3.SignExt if signed else z3.ZeroExt
+    w = a.size()
+    return z3.Extract(2 * w - 1, w, ext(w, a) * ext(w, b))
+
+
+def eval_mulhi(mod: "Module", signed: bool, a, b):
+    ca, cb, w = const_of(a), const_of(b), a.size()
+    if ca is not None and cb is None:
+        a, b, ca, cb = b, a, cb, ca
+    if ca is not None or cb is None or cb & (cb - 1) == 0:
+        return mul_high(signed, a, b)
+    v = unknown_fn(f"mulhi_{'s' if signed else 'u'}", [a, bv_val(cb, w)], a.sort())
+    mod.highs.append((signed, a, cb, v))
+    return v
+
+
+def div_pow2(signed: bool, a, k: int):
+    """a / 2^k: a shift, of a negative a moved up by 2^k - 1 (proved against division in check-rules)."""
+    w = a.size()
+    if k == 0:
+        return a
+    if not signed:
+        return z3.LShR(a, bv_val(k, w))
+    return (a + z3.LShR(a >> bv_val(w - 1, w), bv_val(w - k, w))) >> bv_val(k, w)
+
+
+def rem_pow2(signed: bool, a, k: int):
+    """a % 2^k, as a less the multiple of 2^k it is moved to (proved likewise)."""
+    w = a.size()
+    if k == 0:
+        return bv_val(0, w)
+    if not signed:
+        return a & bv_val((1 << k) - 1, w)
+    return a - ((a + z3.LShR(a >> bv_val(w - 1, w), bv_val(w - k, w))) & bv_val(-(1 << k), w))
+
+
+def eval_div(mod: "Module", signed: bool, a, b, rem: bool):
+    """a / b or its remainder, where it does not trap. A division by a constant that is no power of 2 stays an
+    unknown of a and the constant: solvers do not get through one at 64 bits. division_lemmas() says what it is."""
+    w, d = a.size(), const_of(b)
+    if d is None or d == 0 or const_of(a) is not None or w == 1:
+        safe = z3.If(b == 0, bv_val(1, w), b)
+        if rem:
+            return z3.SRem(a, safe) if signed else z3.URem(a, safe)
+        return a / safe if signed else z3.UDiv(a, safe)
+    neg = signed and d >> (w - 1) == 1
+    mag = (1 << w) - d if neg else d
+    if mag & (mag - 1) == 0:
+        if rem:
+            return rem_pow2(signed, a, mag.bit_length() - 1)
+        q = div_pow2(signed, a, mag.bit_length() - 1)
+    elif not signed and mag >> (w - 1):
+        q = z3.If(z3.UGE(a, b), bv_val(1, w), bv_val(0, w))
+    else:
+        q = unknown_fn(f"div_{'s' if signed else 'u'}", [a, bv_val(mag, w)], a.sort())
+        mod.quots.append((signed, a, mag, q))
+    if rem:  # its sign is the dividend's: the divisor's changes nothing
+        return a - q * bv_val(mag, w)
+    return -q if neg else q
+
+
+def quot_by_high(signed: bool, a, d: int, m: int, h, w: int):
+    """a / d written with h, the high half of a*m, when m is close enough to a power of 2 over d; else None.
+    Unsigned: with e = m*d - 2^(w+k) and 0 <= e <= 2^k, a*m / 2^(w+k) lies less than 1/d above a/d for every
+    a < 2^w, and a/d is at least 1/d below the next whole number. The same with m + 2^w, by an addition of a.
+    Signed, 0 < e < 2^(k+1): the same for a >= 0, and one too little for a < 0. The numbers are checked here,
+    exactly; where they come from does not matter."""
+    if signed:
+        for k in range(w - 1):
+            if 0 < m * d - (1 << (w + k)) < 2 << k:
+                top = h + a if m >> (w - 1) else h
+                return (top >> bv_val(k, w)) + z3.LShR(a, bv_val(w - 1, w))
+        return None
+    for k in range(w):
+        if 0 <= m * d - (1 << (w + k)) <= 1 << k:
+            return z3.LShR(h, bv_val(k, w))
+    for k in range(1, w):
+        if 0 <= (m + (1 << w)) * d - (1 << (w + k)) <= 1 << k:
+            return z3.LShR(z3.LShR(a - h, bv_val(1, w)) + h, bv_val(k - 1, w))
+    return None
+
+
+def division_forms(mods: list["Module"]) -> list[tuple]:
+    """(when, q, form): q, a division left as an unknown, is form where `when` holds."""
+    out = []
+    for sq, a, d, q in [x for m in mods for x in m.quots]:
+        for sh, b, k, h in [x for m in mods for x in m.highs]:
+            if sq == sh and a.size() == b.size():
+                form = quot_by_high(sq, b, d, k, h, a.size())
+                if form is not None:
+                    out.append((a == b, q, form))
+    return out
+
+
+def eval_icmp(pred: str, a, b):
+    if pred == "eq":
+        return a == b
+    if pred == "ne":
+        return a != b
+    if pred == "slt":
+        return a < b
+    if pred == "sle":
+        return a <= b
+    if pred == "sgt":
+        return a > b
+    if pred == "sge":
+        return a >= b
+    if pred == "ult":
+        return z3.ULT(a, b)
+    if pred == "ule":
+        return z3.ULE(a, b)
+    if pred == "ugt":
+        return z3.UGT(a, b)
+    if pred == "uge":
+        return z3.UGE(a, b)
+    raise ValueError(f"unknown icmp predicate {pred!r}")
+
+
+def lanes_of(x, w: int) -> list:
+    """The lanes of a 128-bit value, lane 0 (the lowest bits) first."""
+    return [z3.Extract(k + w - 1, k, x) for k in range(0, 128, w)]
+
+
+def of_lanes(vals: list):
+    return z3.Concat(*reversed(vals))
+
+
+def exec_lanes(st: ExecState, nd: Node, op: str, sub: str, base_op: str) -> bool:
+    """An operation on lanes, each lane by itself; False when nd is not one. A float operation is the same unknown
+    function in every lane as it is of one float."""
+    if op not in ("add", "sub", "mul", "fadd", "fsub", "fmul", "fdiv", "fmin", "fmax", "fsqrt", "fneg", "fabs",
+                  "vicmp", "vfcmp", "vsel", "splat", "extract", "insert", "shuffle"):
+        return False  # and or xor are the same on lanes as on the whole
+    res = nd.results[0]
+    ty = res.ty if op == "splat" else st.tys[nd.args[0]]
+    if ty not in LANES:
+        return False
+    w = LANES[ty]
+    given = [st.env[a] for a in nd.args]
+    k = parse_int_lit(nd.attrs.get("lane", "0"))
+    if op == "vsel":
+        m, a, b = given
+        r = (m & a) | (~m & b)
+    elif op == "splat":
+        r = of_lanes([given[0]] * (128 // w))
+    elif op == "extract":
+        r = lanes_of(given[0], w)[k]
+    elif op == "insert":
+        parts = lanes_of(given[0], w)
+        parts[k] = given[1]
+        r = of_lanes(parts)
+    elif op == "shuffle":
+        parts, out = lanes_of(given[0], 8), []
+        for i in lanes_of(given[1], 8):
+            v = bv_val(0, 8)
+            for j, p in enumerate(parts):
+                v = z3.If(i == j, p, v)
+            out.append(v)
+        r = of_lanes(out)
+    else:
+        sign, out = bv_val(1 << (w - 1), w), []
+        for q in zip(*[lanes_of(x, w) for x in given]):
+            if op in ("add", "sub", "mul"):
+                out.append(q[0] + q[1] if op == "add" else q[0] - q[1] if op == "sub" else q[0] * q[1])
+            elif op in ("fneg", "fabs"):
+                out.append(q[0] ^ sign if op == "fneg" else q[0] & ~sign)
+            elif op == "vicmp":
+                out.append(z3.If(eval_icmp(sub, *q), bv_val(-1, w), bv_val(0, w)))
+            elif op == "vfcmp":
+                out.append(z3.SignExt(w - 1, unknown_fn(f"fcmp.{sub}_to1", list(q), z3.BitVecSort(1))))
+            else:
+                out.append(unknown_fn(f"{base_op}_to{w}", list(q), z3.BitVecSort(w)))
+        r = of_lanes(out)
+    st.env[res.name], st.tys[res.name] = r, res.ty
+    return True
+
+
+def shift_amt(b, bits: int):
+    return b & bv_val(bits - 1, bits)
+
+
+def root_of(st: ExecState, name: str) -> int | None:
+    """The object a pointer belongs to, where that is known: kept beside the types, under ("root", name)."""
+    return st.tys.get(("root", name))
+
+
+def show_slots(mod: "Module", st: ExecState, nd: Node, op: str, followed: bool) -> None:
+    """Notes the slots whose address this node takes to where it is not followed."""
+    if op in ("load", "ptradd", "icmp") or followed:
+        return
+    if op in ("memcpy", "memset") and const_of(st.env[nd.args[2]]) is not None:
+        return
+    names = nd.args[1:2] if op == "store" else [*nd.args, *(iv for _, _, iv in nd.params), nd.sym]
+    mod.shown |= {r for n in names if (r := root_of(st, n)) is not None and r != OUT}
+
+
+def note_access(mod: "Module | None", nd: Node, act, addr, nb: int, ptr_bits: int, writes: bool) -> None:
+    """A load or store with a class: the module promises its bytes are not those of an access under a
+    disjoint class, unless neither writes. Where that is false the input has no meaning to keep."""
+    c = parse_int_lit(nd.attrs.get("class", "0"))
+    if mod is None or c == 0:
+        return
+    for when, addr2, nb2, c2, w2 in mod.touched:
+        if (c, c2) in mod.disjoint and (writes or w2):
+            # byte i here is not byte j there, one inequality for each i and j: what the array theory asks for
+            apart = [addr + bv_val(i, ptr_bits) != addr2 + bv_val(j, ptr_bits) for i in range(nb) for j in range(nb2)]
+            mod.claims.append(z3.Implies(z3.And(when, act), z3.And(*apart)))
+    mod.touched.append((act, addr, nb, c, writes))
+
+
+def note_event(mod: "Module", event: Event) -> int:
+    mod.trace.append(("event", len(mod.events)))
+    mod.events.append(event)
+    return len(mod.events) - 1
+
+
+def unknown_code(mod: "Module", st: ExecState, act, parts: list) -> int:
+    """Something whose doing is not known here: an event that sees memory and may change all of it. The k-th ones of
+    two programs share a name for what they leave, which is right once they are the same event on the same memory."""
+    k = note_event(mod, Event(act, parts, st.mem))
+    st.mem = z3.If(act, made(st.mem, "code", f"mem_after{k}", mod.shown), st.mem)
+    return k
+
+
+def exec_nodes(
+    nodes: list[Node],
+    st: ExecState,
+    ptr_bits: int,
+    slot_base_counter: list[int],
+    slot_ranges: list[tuple[int, int]],
+    mod: "Module | None" = None,
+    stack: tuple[str, ...] = (),
+    up: int | None = None,
+) -> ExecState:
+    """Runs nodes symbolically. A call to a function of `mod` runs its body, so a call and a copy
+    of what it calls compare equal; a call back into `stack` (recursion) stays an observable event.
+    `up`: in a function that is run so, how many regions of it are around these nodes. Its return leaves them and the
+    body, as the `exit` of a copy does."""
+    inner_up = None if up is None else up + 1
+    # The memory as it is if this place is reached: then so was every store before it in this list. It is what a load
+    # reads, without the conditions st.mem has to carry. Whatever else touches memory starts it anew.
+    live = of = st.mem
+    for nd in nodes:
+        if st.mem is not of:
+            live = of = st.mem
+        act = active_cond(st)
+        op_full = nd.op
+        base_op = op_full.replace(".nt", "")
+        is_nt = op_full.endswith(".nt")
+        op, _, sub = base_op.partition(".")
+        callee = mod.funcs.get(nd.sym) if mod and op in ("call", "tailcall") else None
+        if callee is not None and (callee.name in stack or callee.name in mod.cut):
+            callee = None
+        show_slots(mod, st, nd, op, callee is not None)
+
+        # Skip pure state-only results mapping
+        if op == "const":
+            rt = nd.results[0].ty
+            bits = ty_bits(rt, ptr_bits)
+            lit = nd.args[0]
+            v = float_bits(lit, bits) if rt in ("f32", "f64") else parse_int_lit(lit)
+            st.env[nd.results[0].name] = bv_val(v, bits)
+            st.tys[nd.results[0].name] = rt
+            continue
+
+        if op == "slot":
+            sz = parse_int_lit(nd.attrs.get("size", "8"))
+            al = parse_int_lit(nd.attrs.get("align", "8"))
+            # Allocate disjoint non-zero slot addresses in a dedicated private region
+            cur = slot_base_counter[0]
+            cur = (cur + max(al, 16) - 1) & ~(max(al, 16) - 1)
+            slot_base_counter[0] = cur + max(sz, 16) + 64
+            if mod.slot_plan is not None:
+                cur += region_of(ptr_bits)[2] - region_of(ptr_bits)[0]
+                for i, (at, size, loc) in enumerate(mod.slot_plan):
+                    if size == sz and loc == nd.loc and at % max(al, 16) == 0:
+                        cur, mod.slot_plan = at, mod.slot_plan[i + 1:]
+                        break
+            SLOTS[cur] = sz
+            slot_ranges.append((cur, sz))
+            mod.slots.append((cur, sz, nd.loc))
+            addr = bv_val(cur, ptr_bits)
+            # Zero-fill on creation (unless explicitly uninitialized in synthetic test)
+            if "no_zero_fill" not in nd.flags and nd.attrs.get("zfill", "1") != "0":
+                new_mem = z3_fill_mem(st.mem, addr, z3.BitVecVal(0, 8), sz, cur)
+                st.mem = z3.If(act, new_mem, st.mem)
+            else:
+                # Uninitialized bytes are fresh symbolic values (never assumed 0)
+                if sz <= 64:
+                    m = st.mem
+                    for k in range(sz):
+                        m = z3_store(m, bv_val(cur + k, ptr_bits), z3.FreshConst(z3.BitVecSort(8), f"uninit_{k}"), 1, cur)
+                    st.mem = z3.If(act, m, st.mem)
+            p_res = [r for r in nd.results if r.ty != "st"][0]
+            st.env[p_res.name] = addr
+            st.tys[p_res.name], st.tys["root", p_res.name] = p_res.ty, cur
+            continue
+
+        if op == "load":
+            val_res = [r for r in nd.results if r.ty != "st"][0]
+            addr = st.env[nd.args[0]]
+            nb = ty_bytes(val_res.ty, ptr_bits)
+            note_access(mod, nd, act, addr, nb, ptr_bits, False)
+            root, al = root_of(st, nd.args[0]), parse_int_lit(nd.attrs.get("align", "1"))
+            bound(mod, act, addr, nb, root, al)
+            v = where(act, z3_load(live, addr, nb, root, al))
+            st.env[val_res.name] = v
+            st.tys[val_res.name] = val_res.ty
+            if "volatile" in nd.flags:
+                note_event(mod, Event(act, [bv_val(0x101, 16), addr]))
+            continue
+
+        if op == "store":
+            addr = st.env[nd.args[0]]
+            val = st.env[nd.args[1]]
+            vt = st.tys[nd.args[1]]
+            nb = ty_bytes(vt, ptr_bits)
+            note_access(mod, nd, act, addr, nb, ptr_bits, True)
+            root, al = root_of(st, nd.args[0]), parse_int_lit(nd.attrs.get("align", "1"))
+            bound(mod, act, addr, nb, root, al)
+            new_mem = z3_store(st.mem, addr, val, nb, root, al)
+            live = new_mem if live is st.mem else z3_store(live, addr, val, nb, root, al)
+            st.mem = of = z3.If(act, new_mem, st.mem)
+            if "volatile" in nd.flags:
+                note_event(mod, Event(act, [bv_val(0x102, 16), addr, val]))
+            continue
+
+        if op == "ptradd":
+            a = st.env[nd.args[0]]
+            b = st.env[nd.args[1]]
+            st.env[nd.results[0].name] = a + b
+            st.tys[nd.results[0].name], st.tys["root", nd.results[0].name] = "ptr", root_of(st, nd.args[0])
+            continue
+
+        if op == "memcpy":
+            dst = st.env[nd.args[0]]
+            src = st.env[nd.args[1]]
+            sz_expr = st.env[nd.args[2]]
+            sz_i = const_of(sz_expr)
+            if sz_i is not None:
+                to, of_ = root_of(st, nd.args[0]), root_of(st, nd.args[1])
+                if sz_i:
+                    bound(mod, act, dst, sz_i, to)
+                    bound(mod, act, src, sz_i, of_)
+                    st.mem = z3.If(act, z3_copy_mem(st.mem, dst, src, sz_i, to, of_), st.mem)
+            else:
+                unknown_code(mod, st, act, [bv_val(0x201, 16), dst, src, sz_expr])
+            continue
+
+        if op == "memset":
+            dst = st.env[nd.args[0]]
+            val8 = st.env[nd.args[1]]
+            sz_expr = st.env[nd.args[2]]
+            sz_i = const_of(sz_expr)
+            if sz_i is not None:
+                if sz_i:
+                    bound(mod, act, dst, sz_i, root_of(st, nd.args[0]))
+                    st.mem = z3.If(act, z3_fill_mem(st.mem, dst, val8, sz_i, root_of(st, nd.args[0])), st.mem)
+            else:
+                unknown_code(mod, st, act, [bv_val(0x202, 16), dst, val8, sz_expr])
+            continue
+
+        if op == "fact":
+            v = st.env[nd.args[0]]
+            lo, hi = (bv_val(parse_int_lit(nd.attrs[k]), v.size()) for k in ("lo", "hi"))
+            if mod is not None:
+                mod.claims.append(z3.Implies(act, z3.ULE(v - lo, hi - lo)))
+            continue
+
+        if op == "trapif":
+            cond_v = st.env[nd.args[0]]
+            cond_b = cond_v == 1
+            code = parse_int_lit(nd.attrs["code"] if "code" in nd.attrs else nd.args[1])
+            fire = z3.And(act, cond_b)
+            st.trap_code = z3.If(fire, bv_val(code, 32), st.trap_code)
+            st.trapped = z3.Or(st.trapped, fire)
+            continue
+
+        if op == "trap":
+            code = parse_int_lit(nd.attrs["code"] if "code" in nd.attrs else nd.args[0])
+            st.trap_code = z3.If(act, bv_val(code, 32), st.trap_code)
+            st.trapped = z3.Or(st.trapped, act)
+            continue
+
+        if op == "return":
+            vals = [st.env[a] for a in nd.args if not a.startswith("$") and st.tys.get(a) != "st"]
+            give_back(mod, st, act, vals, up)
+            continue
+
+        if op == "exit":
+            vals = [st.env[a] for a in nd.args if not a.startswith("$") and st.tys.get(a) != "st"]
+            add_exit(st, nd.exit_k, act, vals)
+            st.exited = z3.Or(st.exited, act)
+            continue
+
+        if op == "next":
+            vals = [st.env[a] for a in nd.args if not a.startswith("$") and st.tys.get(a) != "st"]
+            st.next_vals = merge_lists(act, vals, st.next_vals)
+            st.nexted = z3.Or(st.nexted, act)
+            continue
+
+        if op == "if":
+            cond_b = st.env[nd.args[0]] == 1
+            arms = []
+            for body, taken in ((nd.body, cond_b), (nd.else_body, z3.Not(cond_b))):
+                arm = st.clone()
+                arm.exited, arm.exits = z3.BoolVal(False), {}
+                arm.returned = z3.Not(z3.And(act, taken))  # nothing in the arm happens unless it is reached
+                arm = exec_nodes(body, arm, ptr_bits, slot_base_counter, slot_ranges, mod=mod, stack=stack, up=inner_up)
+                arm.returned = z3.If(z3.And(act, taken), arm.returned, st.returned)
+                arms.append(arm)
+            merged = merge_states(cond_b, *arms)
+            merged.exited, merged.exits = st.exited, dict(st.exits)
+            end_region(merged, nd, arms, act)
+            st = merged
+            continue
+
+        if op == "switch":
+            sel = st.env[nd.args[0]]
+            hits = [sel == bv_val(v, sel.size()) if v >> sel.size() == 0 else z3.BoolVal(False) for v, _ in nd.cases]
+            runs = []
+            for body, taken in [*zip([b for _, b in nd.cases], hits), (nd.default_body, z3.Not(z3.Or(*hits)))]:
+                arm = st.clone()
+                arm.exited, arm.exits = z3.BoolVal(False), {}
+                arm.returned = z3.Not(z3.And(act, taken))
+                arm = exec_nodes(body, arm, ptr_bits, slot_base_counter, slot_ranges, mod=mod, stack=stack, up=inner_up)
+                arm.returned = z3.If(z3.And(act, taken), arm.returned, st.returned)
+                runs.append(arm)
+            merged = runs[-1]
+            for hit, arm in zip(hits, runs):
+                merged = merge_states(hit, arm, merged)
+            merged.exited, merged.exits = st.exited, dict(st.exits)
+            end_region(merged, nd, runs, act)
+            st = merged
+            continue
+
+        if op == "block":
+            inner = st.clone()
+            inner.exited, inner.exits = z3.BoolVal(False), {}
+            inner.returned = z3.Not(act)
+            inner = exec_nodes(nd.body, inner, ptr_bits, slot_base_counter, slot_ranges, mod=mod, stack=stack, up=inner_up)
+            done = inner.clone()
+            done.returned = z3.If(act, inner.returned, st.returned)
+            done.exited, done.exits = st.exited, dict(st.exits)
+            end_region(done, nd, [inner], act)
+            st = done
+            continue
+
+        if op == "loop":
+            # One round from any state stands for them all (LoopRun)
+            k = len(mod.loops)
+            val_params = [(p, t, iv) for p, t, iv in nd.params if t != "st"]
+            run = LoopRun(act, [st.env[iv] for _, _, iv in val_params], st.mem)
+            mod.loops.append(run)
+            mod.trace.append(("enter", k))
+            ls = st.clone()
+            ls.trapped, ls.trap_code = z3.BoolVal(False), bv_val(0, 32)
+            ls.returned, ls.ret_vals = z3.Not(act), []  # nothing in the body happens unless the loop is entered
+            ls.exited, ls.exits = z3.BoolVal(False), {}
+            ls.nexted, ls.next_vals = z3.BoolVal(False), []
+            for idx, (p, t, _) in enumerate(val_params):
+                ls.env[p] = z3.BitVec(f"loop{k}_param{mod.side}{idx}", ty_bits(t, ptr_bits))
+                ls.tys[p] = t
+                run.params.append(ls.env[p])
+            ls.mem = run.start = z3.Const(f"loop{k}_mem", st.mem.sort())
+            before_it = mod.returns
+            run.after = exec_nodes(nd.body, ls, ptr_bits, slot_base_counter, slot_ranges, mod=mod, stack=stack, up=inner_up)
+
+            # The loop ends in a trap, in a return, by leaving more than itself, or here
+            how = run.ends = z3.BitVec(f"loop{k}_ends", 2)
+            mod.trace.append(("leave", k))
+            run.left = z3.Const(f"loop{k}_mem_after", st.mem.sort())
+            st.mem = z3.If(act, run.left, st.mem)
+            fire = z3.And(act, how == 1)
+            st.trapped, st.trap_code = z3.Or(st.trapped, fire), z3.If(fire, z3.BitVec(f"loop{k}_code", 32), st.trap_code)
+            back = z3.And(act, how == 2)
+            st.ret_vals = merge_lists(back, [z3.BitVec(f"loop{k}_ret{i}", v.size()) for i, v in enumerate(run.after.ret_vals)], st.ret_vals)
+            st.returned = z3.Or(st.returned, back)
+            # Which way out it takes has a number counted from the innermost: a block around the loop that only one of
+            # the two programs has moves how many regions each way leaves, not their order. Where each leads is the
+            # program's own text, and that both take the same one has to be proved like the values.
+            levels = sorted(run.after.exits.keys() - {0})
+            run.after.exits = {levels.index(lv) + 1 if lv else 0: way for lv, way in run.after.exits.items()}
+            for turn, (_, vals) in run.after.exits.items():
+                if turn > 0:
+                    level = levels[turn - 1]
+                    out = z3.And(act, how == 3, z3.BitVec(f"loop{k}_levels", 32) == turn)
+                    gives = [z3.BitVec(f"loop{k}_out{mod.side}{turn}_{i}", v.size()) for i, v in enumerate(vals)]
+                    run.results[turn] = out, gives
+                    add_exit(st, level - 1, out, gives)
+                    st.exited = z3.Or(st.exited, out)
+            for idx, r in enumerate(r for r in nd.results if r.ty != "st"):
+                st.env[r.name] = z3.BitVec(f"loop{k}_result{mod.side}{idx}", ty_bits(r.ty, ptr_bits))
+                st.tys[r.name] = r.ty
+            can = {lv for lv, (w, _) in run.after.exits.items() if not z3.is_false(z3.simplify(w))}
+            ways = [how == 1, *([how == 2] if mod.returns > before_it else []), *([how == 0] if 0 in can else []),
+                    *(run.results[lv][0] for lv in sorted(can) if lv > 0)]
+            mod.claims.append(z3.Implies(act, z3.Or(*ways)))  # a loop ends in one of the ways it has
+            run.results[0] = z3.And(act, how == 0), [st.env[r.name] for r in nd.results if r.ty != "st"]
+            continue
+
+        if callee is not None:
+            sub_st = st.clone()
+            sub_st.env, sub_st.tys = {}, {}
+            for (pname, pty, _), a in zip(callee.params, nd.args):
+                if pty != "st":
+                    sub_st.env[pname], sub_st.tys[pname] = st.env[a], pty
+                    sub_st.tys["root", pname] = root_of(st, a)
+            sub_st.returned = z3.Not(act)  # nothing in the callee happens unless the call is reached
+            sub_st.ret_vals = []
+            sub_st.exited, sub_st.exits = z3.BoolVal(False), {}
+            sub_st.nexted, sub_st.next_vals = z3.BoolVal(False), []
+            done = exec_nodes(callee.body, sub_st, ptr_bits, slot_base_counter, slot_ranges, mod=mod,
+                              stack=stack + (callee.name,), up=0)
+            st.mem, st.trapped, st.trap_code = done.mem, done.trapped, done.trap_code
+            _, gives = done.exits.get(0, (None, []))
+            if op == "tailcall":
+                give_back(mod, st, act, gives, up)
+            else:
+                for r, v in zip([r for r in nd.results if r.ty != "st"], gives):
+                    st.env[r.name], st.tys[r.name] = v, r.ty
+            continue
+
+        if op in ("call", "tailcall", "calli", "calli.c"):
+            arg_vals = [st.env[a] for a in nd.args if not a.startswith("$") and st.tys.get(a) != "st"]
+            # A tail call is the call and its return. A pointer called through is a value, not the name it has here.
+            what = f"{'call' if op == 'tailcall' else nd.op} {'' if nd.sym in st.env else nd.sym} {nd.attrs.get('passed', '')}"
+            if nd.sym in st.env:
+                arg_vals.insert(0, st.env[nd.sym])
+            k = unknown_code(mod, st, act, [bv_val(zlib.crc32(what.encode()), 32), *arg_vals])
+            if op == "tailcall":  # what it gives is what the function it stands in gives
+                tys = [t for t in mod.funcs[stack[-1]].ret_tys if t != "st"]
+                gives = [z3.BitVec(f"call{k}_{i}", ty_bits(t, ptr_bits)) for i, t in enumerate(tys)]
+                give_back(mod, st, act, gives, up)
+                continue
+            for idx, r in enumerate(r for r in nd.results if r.ty != "st"):
+                st.env[r.name] = z3.BitVec(f"call{k}_{idx}", ty_bits(r.ty, ptr_bits))
+                st.tys[r.name] = r.ty
+            continue
+
+        if op in ("aload", "astore", "armw", "acas", "fence"):
+            # Other threads may run here: an event that sees memory, may change it, and gives anything
+            given = [st.env[a] for a in nd.args if not a.startswith("$")]
+            vals = [r for r in nd.results if r.ty != "st"]
+            what = " ".join([op_full, *(r.ty for r in vals)])
+            k = unknown_code(mod, st, act, [bv_val(zlib.crc32(what.encode()), 32), *given])
+            for idx, r in enumerate(vals):
+                st.env[r.name], st.tys[r.name] = z3.BitVec(f"call{k}_{idx}", ty_bits(r.ty, ptr_bits)), r.ty
+            continue
+
+        if op == "symaddr":
+            r = nd.results[0]
+            st.env[r.name], st.tys[r.name] = z3.BitVec(f"addr_{nd.args[0]}", ptr_bits), r.ty
+            st.tys["root", r.name] = OUT
+            mod.symbols.add(nd.args[0])
+            continue
+
+        if exec_lanes(st, nd, op, sub, base_op):
+            continue
+
+        if op in ("fneg", "fabs"):  # exact, NaN or not: the sign bit alone
+            a, r = st.env[nd.args[0]], nd.results[0]
+            sign = bv_val(1 << (a.size() - 1), a.size())
+            st.env[r.name], st.tys[r.name] = (a ^ sign if op == "fneg" else a & ~sign), r.ty
+            continue
+
+        if op in ("fadd", "fsub", "fmul", "fdiv", "fmin", "fmax", "fsqrt", "fext", "ftrunc", "itof", "fcvt", "fcmp"):
+            given, r = [st.env[a] for a in nd.args if not a.startswith("$")], nd.results[0]
+            st.env[r.name] = unknown_fn(f"{base_op}_to{ty_bits(r.ty, ptr_bits)}", given, z3.BitVecSort(ty_bits(r.ty, ptr_bits)))
+            st.tys[r.name] = r.ty
+            if op == "fcvt" and not is_nt:
+                fire = z3.And(act, unknown_fn(f"{base_op}_to{ty_bits(r.ty, ptr_bits)}_traps", given, z3.BoolSort()))
+                st.trap_code = z3.If(fire, bv_val(0xFFFFFFFF, 32), st.trap_code)
+                st.trapped = z3.Or(st.trapped, fire)
+            continue
+
+        if op in ("addo", "subo", "mulo"):
+            a, b = st.env[nd.args[0]], st.env[nd.args[1]]
+            w = a.size()
+            more = w if op == "mulo" else 1
+            ext = z3.SignExt if sub == "s" else z3.ZeroExt
+            xa, xb = ext(more, a), ext(more, b)
+            wide = xa + xb if op == "addo" else xa - xb if op == "subo" else xa * xb
+            low = z3.Extract(w - 1, 0, wide)
+            for r, v in zip(nd.results, (low, z3.If(wide != ext(more, low), bv_val(1, 1), bv_val(0, 1)))):
+                st.env[r.name], st.tys[r.name] = v, r.ty
+            continue
+
+        if op == "mulhi":
+            r = nd.results[0]
+            st.env[r.name], st.tys[r.name] = eval_mulhi(mod, sub == "s", st.env[nd.args[0]], st.env[nd.args[1]]), r.ty
+            continue
+
+        # Pure scalar ALU / conversions / comparisons
+        if op in ("add", "sub", "mul", "and", "or", "xor", "shl", "shr", "rotl", "rotr", "div", "rem"):
+            a = st.env[nd.args[0]]
+            b = st.env[nd.args[1]]
+            bits = a.size()
+            if op == "add":
+                r = a + b
+            elif op == "sub":
+                r = a - b
+            elif op == "mul":
+                r = a * b
+            elif op == "and":
+                r = a & b
+            elif op == "or":
+                r = a | b
+            elif op == "xor":
+                r = a ^ b
+            elif op == "shl":
+                k = const_of(shift_amt(b, bits))
+                r = a << shift_amt(b, bits) if k is None else a * bv_val(1 << k, bits)
+            elif op == "shr":
+                sa = shift_amt(b, bits)
+                r = a >> sa if sub == "s" else z3.LShR(a, sa)
+            elif op == "rotl":
+                sa = shift_amt(b, bits)
+                r = z3.RotateLeft(a, sa)
+            elif op == "rotr":
+                sa = shift_amt(b, bits)
+                r = z3.RotateRight(a, sa)
+            elif op in ("div", "rem"):
+                signed = sub == "s"
+                if not is_nt:
+                    zdiv = b == 0
+                    ovf = (
+                        z3.And(a == bv_val(1 << (bits - 1), bits), b == bv_val(-1, bits))
+                        if signed
+                        else z3.BoolVal(False)
+                    )
+                    fire = z3.And(act, z3.Or(zdiv, ovf))
+                    st.trap_code = z3.If(fire, bv_val(0xFFFFFFFF, 32), st.trap_code)
+                    st.trapped = z3.Or(st.trapped, fire)
+                r = eval_div(mod, signed, a, b, op == "rem")
+            st.env[nd.results[0].name] = r
+            st.tys[nd.results[0].name] = nd.results[0].ty
+            continue
+
+        if op == "clz":
+            a = st.env[nd.args[0]]
+            st.env[nd.results[0].name] = z3_clz(a, a.size())
+            st.tys[nd.results[0].name] = nd.results[0].ty
+            continue
+        if op == "ctz":
+            a = st.env[nd.args[0]]
+            st.env[nd.results[0].name] = z3_ctz(a, a.size())
+            st.tys[nd.results[0].name] = nd.results[0].ty
+            continue
+        if op == "popcnt":
+            a = st.env[nd.args[0]]
+            st.env[nd.results[0].name] = z3_popcnt(a, a.size())
+            st.tys[nd.results[0].name] = nd.results[0].ty
+            continue
+        if op == "bswap":
+            a = st.env[nd.args[0]]
+            st.env[nd.results[0].name] = z3_bswap(a, a.size())
+            st.tys[nd.results[0].name] = nd.results[0].ty
+            continue
+
+        if op == "icmp":
+            a = st.env[nd.args[0]]
+            b = st.env[nd.args[1]]
+            cb = eval_icmp(sub, a, b)
+            st.env[nd.results[0].name] = z3.If(cb, bv_val(1, 1), bv_val(0, 1))
+            st.tys[nd.results[0].name] = "i1"
+            continue
+
+        if op == "select":
+            c = st.env[nd.args[0]] == 1
+            a = st.env[nd.args[1]]
+            b = st.env[nd.args[2]]
+            st.env[nd.results[0].name] = z3.If(c, a, b)
+            st.tys[nd.results[0].name] = nd.results[0].ty
+            continue
+
+        if op in ("zext", "sext", "trunc"):
+            a = st.env[nd.args[0]]
+            rt = nd.results[0].ty
+            rb = ty_bits(rt, ptr_bits)
+            ab = a.size()
+            if op == "zext":
+                r = z3.ZeroExt(rb - ab, a) if rb > ab else a
+            elif op == "sext":
+                r = z3.SignExt(rb - ab, a) if rb > ab else a
+            else:
+                r = z3.Extract(rb - 1, 0, a) if rb < ab else a
+            st.env[nd.results[0].name] = r
+            st.tys[nd.results[0].name] = rt
+            continue
+
+        if op == "bitcast":
+            a = st.env[nd.args[0]]
+            st.env[nd.results[0].name] = a
+            st.tys[nd.results[0].name] = nd.results[0].ty
+            continue
+
+        raise ValueError(f"unsupported op {nd.op!r} in translation validator")
+    return st
+
+
+def build_func_summary(mod: Module, fn: Func, init_params: list, init_mem):
+    """Runs fn from any state, twice: the first run finds the slots and which of them unknown code may see."""
+    plan = mod.slot_plan
+    mod.shown = set()
+    for _ in range(2):
+        mod.touched, mod.claims, mod.events, mod.loops, mod.quots, mod.highs, mod.symbols = [], [], [], [], [], [], set()
+        mod.trace, mod.slots, mod.bounds, mod.slot_plan = [], [], [], plan
+        slot_ranges: list[tuple[int, int]] = []
+        env, tys = {}, {}
+        for (pname, pty, _), v in zip([p for p in fn.params if p[1] != "st"], init_params):
+            env[pname], tys[pname] = v, pty
+            if pty == "ptr":
+                tys["root", pname] = OUT
+        no = z3.BoolVal(False)
+        st = ExecState(env, tys, init_mem, no, bv_val(0, 32), no, [], no, {}, no, [])
+        base = [region_of(mod.ptr_bits)[0] + (0x1000_0000 if mod.ptr_bits == 64 else 0x100_0000)]
+        out = exec_nodes(fn.body, st, mod.ptr_bits, base, slot_ranges, mod=mod, stack=(fn.name,))
+    return out, slot_ranges
+
+
+class Unlike(Exception):
+    pass
+
+
+def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, own: list[tuple[int, int]], timeout_ms: int, blur: bool) -> str | None:
+    """Two programs whose loops go round together but carry different values: a slot that became a parameter, a
+    parameter that is gone. What holds between the two states at the start of every round is guessed as all
+    equalities of a few shapes; those false at the entry, or false after a round from a state where all of them
+    hold, are dropped until none is. The same for what the loops leave behind. None, or what is not proved.
+
+    Why this proves anything: a guess is assumed only for what comes after the place that establishes it, in the
+    order of the text. Take a real run and the first point where an obligation of it fails; the values of that
+    run, at the rounds it is in, satisfy everything assumed up to there, so the obligation was not proved. For the
+    same reason guesses cannot contradict each other: the state at the entry satisfies them all."""
+    if b_mod.trace != a_mod.trace:
+        return "FAIL loops and events in another order"
+    cells = []  # the parts of the slots only BEFORE has that may be a value of AFTER
+    for at, size in own:
+        for nb in (1, 2, 4, 8, 16):
+            if size <= 64 and size % nb == 0:
+                cells += [(at + o, nb) for o in range(0, size, nb)]
+
+    base = list(solver.assertions())
+    divs, ndivs = division_forms([b_mod, a_mod]), len(b_mod.quots)
+    seen: dict = {}
+    plain: dict = {}
+    defs: list = []  # (a name, what it stands for); no name defined here is left in what others stand for
+
+    def clear(f):
+        """f without the names that are defined."""
+        if f.get_id() not in plain:
+            plain[f.get_id()] = f, z3.simplify(f)  # f too, so that its number stays its own
+        if not defs:
+            return plain[f.get_id()][1]
+        g = z3.simplify(z3.substitute(plain[f.get_id()][1], *defs))
+        h = divided_by_known(b_mod, g, seen)
+        return g if z3.eq(g, h) else z3.simplify(h)
+
+    def assume(assumed: list, when, claims: list, fresh: list, mem) -> None:
+        """Takes the claims as holding from here on. An equality with a name nothing was said of yet (`fresh`: what
+        this loop carries or leaves, and the slots then) defines it, whether the loop is reached or not: where it
+        is not, the name stands for nothing of the run."""
+        names = {str(v) for v in fresh} | {f"{mem}_{at + o:x}" for at, size in own for o in range(size if size <= 64 else 0)}
+        for c in claims:
+            e = clear(c)
+            if z3.is_eq(e):
+                for x, y in (e.children(), e.children()[::-1]):
+                    if z3.is_const(x) and str(x) in names and not any(z3.eq(x, v) for v in z3util.get_vars(y)):
+                        defs[:] = [(v, z3.simplify(z3.substitute(t, (x, y)))) for v, t in defs] + [(x, y)]
+                        break
+                else:
+                    assumed.append(z3.Implies(when, c))
+            elif not z3.is_true(e):
+                assumed.append(z3.Implies(when, c))
+
+    def ask(assumed: list, *more):
+        """A solver of its own for each question: it may then put equal things for each other first."""
+        one = z3.Solver()
+        one.set("timeout", timeout_ms)
+        fs = divided([clear(f) for f in [*base, *assumed, *more]])
+        one.add(*([blurred(f) for f in fs] if blur else fs))
+        return one.check(), one
+
+    def parts(fs: list) -> list:
+        """The ways it may go wrong, one by one: a disjunction, or one under a condition, taken apart."""
+        out = []
+        for f in fs:
+            if z3.is_or(f):
+                out += parts(f.children())
+            elif z3.is_and(f) and f.num_args() == 2 and z3.is_or(f.arg(1)):
+                out += [z3.And(f.arg(0), g) for g in parts([f.arg(1)])]
+            else:
+                out.append(f)
+        return out
+
+    def divided(fs: list) -> list:
+        """Divisions by a constant that AFTER writes as multiplications, written so in BEFORE's terms too."""
+        nonlocal divs, ndivs
+        if len(b_mod.quots) != ndivs:
+            divs, ndivs = division_forms([b_mod, a_mod]), len(b_mod.quots)
+        for when, q, form in divs:  # in the order met: a later one may hold an earlier one
+            if z3.is_true(clear(when)):
+                fs = [z3.substitute(f, (clear(q), clear(form))) for f in fs]
+        return [z3.simplify(f) for f in fs]
+
+    def read(mem, cell):
+        return z3_load(mem, bv_val(cell[0], b_mod.ptr_bits), cell[1], next(at for at, n in own if at <= cell[0] < at + n))
+
+    def shapes(b_sorts: list, a_sorts: list, entry: "LoopRun | None", a_entry: "LoopRun | None", mem) -> list:
+        """The guesses, each a function of (values of BEFORE, its memory, values of AFTER)."""
+        out = []
+        for j, t in enumerate(a_sorts):
+            out += [lambda b, m, a, i=i, j=j: a[j] == b[i] for i, u in enumerate(b_sorts) if u == t]
+            out += [lambda b, m, a, c=c, j=j: a[j] == read(m, c) for c in cells if 8 * c[1] == t]
+            if a_entry:
+                out.append(lambda b, m, a, j=j: a[j] == a_entry.init[j])
+        for i, t in enumerate(b_sorts):
+            out += [lambda b, m, a, c=c, i=i: b[i] == read(m, c) for c in cells if 8 * c[1] == t]
+            if entry:
+                out.append(lambda b, m, a, i=i: b[i] == entry.init[i])
+        out += [lambda b, m, a, c=c: read(m, c) == read(mem, c) for c in cells if c[1] == 8 or (c[0], c[1]) in own]
+        return out
+
+    def older(x, k: int) -> bool:
+        """Whether x is a number, or one name the program had before it came to loop k: it is the same in every round."""
+        x = z3.simplify(x)
+        name = re.fullmatch(r"arg\d+|loop(\d+)_(?:param|out|result)\w+", str(x)) if z3.is_const(x) else None
+        return z3.is_bv_value(x) or bool(name) and (name[1] is None or int(name[1]) < k)
+
+    def left_with(k: int, lv: int) -> list:
+        """The guesses that loop k, left by lv regions, gives what each program had before it."""
+        bv, av = (m.loops[k].after.exits.get(lv, (None, []))[1] for m in (b_mod, a_mod))
+        return ([lambda b, m, a, i=i, v=v: b[i] == v for i, v in enumerate(bv) if older(v, k)]
+                + [lambda b, m, a, j=j, v=v: a[j] == v for j, v in enumerate(av) if older(v, k)])
+
+    sizes = lambda vals: [v.size() for v in vals]
+    heads, tails = [], []
+    for k, (bl, al) in enumerate(zip(b_mod.loops, a_mod.loops)):
+        heads.append(shapes(sizes(bl.params), sizes(al.params), bl, al, bl.mem))
+        tails.append({lv: shapes(sizes(v), sizes(al.results[lv][1]), None, None, bl.mem) + left_with(k, lv)
+                      for lv, (_, v) in bl.results.items() if lv in al.results})
+
+    def settle(assumed: list, when, guesses: list, b: list, mem, a: list, n: tuple[int, int]) -> bool:
+        """Drops the guesses that are not proved of this state. Whether any was."""
+        full = (len(b), len(a)) == n
+        claims = [(g, g(b, mem, a) if full else z3.BoolVal(False)) for g in guesses]
+        dropped = False
+        while claims:
+            res, one = ask(assumed, when, z3.Not(z3.And(*(c for _, c in claims))))
+            model = one.model() if res == z3.sat else None
+            if res == z3.unsat:
+                break
+            keep = [(g, c) for g, c in claims if model is not None and z3.is_true(model.eval(blurred(divided([clear(c)])[0]) if blur else divided([clear(c)])[0], model_completion=True))]
+            if model is None:  # not decided together: one at a time
+                keep = [(g, c) for g, c in claims if ask(assumed, when, z3.Not(c))[0] == z3.unsat]
+            if len(keep) == len(claims):
+                keep = []
+            claims, dropped = keep, True
+        guesses[:] = [g for g, _ in claims]
+        return dropped
+
+    def walk(prove) -> bool | str:
+        """Once through the text; what is assumed grows on the way."""
+        dropped, assumed = False, []
+        defs.clear()
+        for place, (what, k) in enumerate([*b_mod.trace, ("end", 0)]):
+            if prove:
+                for bad in parts([*(z3.Not(c) for at, c in to_prove if at == place), *fixed(what, k)]):
+                    res, one = ask(assumed, bad)
+                    if res != z3.unsat:
+                        if os.environ.get("GIR_TV_SHOW"):
+                            print(z3.simplify(clear(bad)), "\n", one.model() if res == z3.sat else "")
+                        return f"FAIL {'counterexample' if res == z3.sat else 'unknown'} at {what} {k}"
+                    assumed.append(z3.Not(bad))  # shown here, so it may help from here on
+            if what not in ("enter", "leave"):
+                continue
+            bl, al = b_mod.loops[k], a_mod.loops[k]
+            n = len(bl.params), len(al.params)
+            if what == "enter":
+                dropped |= settle(assumed, bl.act, heads[k], bl.init, bl.mem, al.init, n)
+                assume(assumed, bl.act, [g(bl.params, bl.start, al.params) for g in heads[k]], bl.params + al.params, bl.start)
+                continue
+            on = z3.And(bl.act, z3.Not(bl.after.trapped))
+            dropped |= settle(assumed, z3.And(on, bl.after.nexted), heads[k], bl.after.next_vals, bl.after.mem, al.after.next_vals, n)
+            for lv, guesses in tails[k].items():
+                (bw, bv), (aw, av) = (m.after.exits.get(lv, (z3.BoolVal(False), [])) for m in (bl, al))
+                when, gives = bl.results[lv]
+                n = len(gives), len(al.results[lv][1])
+                dropped |= settle(assumed, z3.And(on, bw), guesses, bv, bl.after.mem, av, n)
+                assume(assumed, when, [g(gives, bl.left, al.results[lv][1]) for g in guesses],
+                       gives + al.results[lv][1] if len(bl.results) == 1 else [], bl.left if len(bl.results) == 1 else None)
+        return dropped
+
+    while walk(prove=False):
+        pass
+    last = walk(prove=True)
+    return last if isinstance(last, str) else "FAIL a guess fell late" if last else None
+
+
+def verify_func(b_mod: Module, a_mod: Module, fname: str, timeout_ms: int, related: bool = False) -> tuple[bool, str]:
+    """`related`: the loops may carry other values in the two programs; see relate_loops."""
+    bf = b_mod.funcs[fname]
+    if fname not in a_mod.funcs:
+        return False, f"{fname}: missing in AFTER"
+    af = a_mod.funcs[fname]
+    bp = [(n, t) for n, t, _ in bf.params if t != "st"]
+    ap = [(n, t) for n, t, _ in af.params if t != "st"]
+    if [t for _, t in bp] != [t for _, t in ap]:
+        return False, f"{fname}: parameter signature changed"
+
+    pb = b_mod.ptr_bits
+    init_params = [z3.BitVec(f"arg{i}", ty_bits(t, pb)) for i, (_, t) in enumerate(bp)]
+    init_mem = z3.Array("mem0", z3.BitVecSort(pb), z3.BitVecSort(8))
+
+    for d in (SLOTS, WRITES, LOADS, BLURS):
+        d.clear()
+    b_mod.side, b_mod.slot_plan, a_mod.side = "", None, "a" if related else ""
+    bs, b_slots = build_func_summary(b_mod, bf, init_params, init_mem)
+    a_mod.slot_plan = list(b_mod.slots)
+    as_, a_slots = build_func_summary(a_mod, af, init_params, init_mem)
+
+    if b_mod.loops and not a_mod.loops:
+        return False, f"{fname}: FAIL loop removed without termination proof"
+    if len(b_mod.loops) != len(a_mod.loops):
+        return False, f"{fname}: FAIL loop count changed ({len(b_mod.loops)} vs {len(a_mod.loops)})"
+    if len(b_mod.events) != len(a_mod.events):
+        return False, f"{fname}: FAIL observable event count changed ({len(b_mod.events)} vs {len(a_mod.events)})"
+
+    solver = z3.Solver()
+    solver.set("timeout", timeout_ms)
+    given = [*b_mod.claims, *(c for _, c in b_mod.bounds)]  # of the input alone: a claim of the output proves nothing
+    solver.add(*given)
+    known = {c.get_id() for c in given}
+    to_prove = [(at, c) for at, c in a_mod.bounds if c.get_id() not in known]
+
+    solver.add(*(z3.Implies(when, q == form) for when, q, form in division_forms([b_mod, a_mod])))
+
+    # A structure passed or given back by address is aligned as its type says
+    for v, (_, _, how) in zip(init_params, [p for p in bf.params if p[1] != "st"]):
+        if how and (al := b_mod.aligns.get(how.split()[1], 1)) > 1:
+            solver.add(z3.Extract(al.bit_length() - 2, 0, v) == 0)
+
+    # Pointer arguments and the addresses of symbols lie outside the private slot address region
+    given = [p for p, (_, t) in zip(init_params, bp) if t == "ptr"]
+    for p in given + [z3.BitVec(f"addr_{s}", pb) for s in sorted(b_mod.symbols | a_mod.symbols)]:
+        lo, hi, _ = region_of(pb)
+        solver.add(z3.Or(z3.ULT(p, bv_val(lo, pb)), z3.UGE(p, bv_val(hi, pb))))
+
+    # Memory is compared object by object, at any one place of each: outside the slots, and in each slot both have.
+    # Loops and unknown code are given the same memory in both, slots and all.
+    shared, outside = [OUT, *(o for o, n in b_slots if (o, n) in a_slots)], [OUT]
+
+    def mem_differs(where: list, x, y):
+        if z3.eq(x, y):
+            return z3.BoolVal(False)
+        out = []
+        for o in dict.fromkeys(where):
+            step = 8 if o == OUT or SLOTS[o] % 8 == 0 else 1
+            if o != OUT and SLOTS[o] <= 64:
+                spots = [(z3.BoolVal(True), bv_val(o + k, pb)) for k in range(0, SLOTS[o], step)]
+            else:
+                p = z3.BitVec("probe" if o == OUT else f"probe_{o:x}", pb)
+                lo, hi, _ = region_of(pb)
+                there = z3.Or(z3.ULT(p, bv_val(lo, pb)), z3.UGE(p, bv_val(hi, pb))) if o == OUT else z3.ULT(p - o, bv_val(SLOTS[o], pb))
+                spots = [(z3.And(there, p & (step - 1) == 0), p)]
+            for there, p in spots:
+                u, v = z3_load(x, p, step, o, step), z3_load(y, p, step, o, step)
+                if not z3.eq(u, v):
+                    out.append(z3.And(there, u != v))
+        return z3.Or(*out)
+
+    def lists_differ(what: str, xs: list, ys: list) -> list:
+        if [x.sort() for x in xs] != [y.sort() for y in ys]:
+            raise Unlike(what)
+        return [x != y for x, y in zip(xs, ys)]
+
+    def exits_differ(x: ExecState, y: ExecState, values: bool) -> list:
+        out = []
+        for level in sorted(x.exits.keys() | y.exits.keys()):
+            (wx, vx), (wy, vy) = (e.exits.get(level, (z3.BoolVal(False), None)) for e in (x, y))
+            out.append(wx != wy)
+            if values and vx is not None and vy is not None:
+                out.append(z3.And(wx, z3.Or(*lists_differ("exit values", vx, vy))))
+        return out
+
+    def runs_differ(x: ExecState, y: ExecState, where, values: bool = True) -> list:
+        """x and y, from one state, do not come to the same. Without `values`: only how they go on is compared."""
+        return [
+            x.trapped != y.trapped,
+            z3.And(x.trapped, x.trap_code != y.trap_code),
+            z3.And(z3.Not(x.trapped), z3.Or(  # after a trap nothing goes on, whatever these say
+                x.returned != y.returned,
+                z3.And(x.returned, z3.Or(*lists_differ("returned values", x.ret_vals, y.ret_vals))),
+                *exits_differ(x, y, values),
+                x.nexted != y.nexted,
+                z3.And(x.nexted, z3.Or(*lists_differ("next values", x.next_vals, y.next_vals))) if values else z3.BoolVal(False),
+            )),
+            mem_differs(where, x.mem, y.mem),
+        ]
+
+    def events_differ(be: Event, ae: Event) -> list:
+        bad = [be.act != ae.act, z3.And(be.act, z3.Or(*lists_differ("an event", be.parts, ae.parts)))]
+        if be.mem is not None and ae.mem is not None:
+            bad.append(z3.And(be.act, mem_differs(shared, be.mem, ae.mem)))
+        return bad
+
+    try:
+        if related:
+            def fixed(what: str, k: int) -> list:
+                """What has to agree at a point of the two programs, whatever their loops carry."""
+                if what == "event":
+                    return events_differ(b_mod.events[k], a_mod.events[k])
+                if what == "end":
+                    return runs_differ(bs, as_, outside)
+                bl, al = b_mod.loops[k], a_mod.loops[k]
+                if what == "enter":
+                    return [bl.act != al.act, z3.And(bl.act, mem_differs(shared, bl.mem, al.mem))]
+                return [z3.And(bl.act, z3.Or(*runs_differ(bl.after, al.after, shared, values=False)))]
+
+            for blur in (True, False):
+                why = relate_loops(b_mod, a_mod, solver, fixed, to_prove, [r for r in b_slots if r not in a_slots], timeout_ms, blur)
+                if why is None:
+                    break
+            return why is None, f"{fname}: " + (why or "ok (loop relation, inductive step unsat)")
+        bad = [*runs_differ(bs, as_, outside), *(z3.Not(c) for _, c in to_prove)]
+        for bl, al in zip(b_mod.loops, a_mod.loops):
+            bad += [bl.act != al.act, z3.And(bl.act, z3.Or(*lists_differ("loop parameters", bl.init, al.init)))]
+            bad.append(z3.And(bl.act, mem_differs(shared, bl.mem, al.mem)))
+            bad.append(z3.And(bl.act, z3.Or(*runs_differ(bl.after, al.after, shared))))
+        for be, ae in zip(b_mod.events, a_mod.events):
+            bad += events_differ(be, ae)
+    except Unlike as e:
+        return False, f"{fname}: FAIL {e} of another number or type"
+
+    quick = z3.Solver()
+    quick.set("timeout", timeout_ms)
+    quick.add(*(blurred(z3.simplify(f)) for f in [*solver.assertions(), z3.Or(*bad)]))
+    if (res := quick.check()) != z3.unsat:
+        solver.add(z3.Or(*bad))
+        res = solver.check()
+    if res == z3.unsat:
+        return True, f"{fname}: ok ({'loop inductive step ' if b_mod.loops else ''}unsat)"
+    if res == z3.sat:
+        return False, f"{fname}: FAIL counterexample: {solver.model()}"
+    return False, f"{fname}: FAIL unknown: {solver.reason_unknown()}"
+
+
+def on_cycles(mod: Module) -> set[str]:
+    """The functions that can come to call themselves."""
+    def called(nodes: list[Node]) -> set[str]:
+        out = set()
+        for nd in nodes:
+            if nd.op in ("call", "tailcall"):
+                out.add(nd.sym)
+            for b in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)):
+                out |= called(b)
+        return out
+
+    reach = {n: called(f.body) & mod.funcs.keys() for n, f in mod.funcs.items()}
+    grown = True
+    while grown:
+        grown = False
+        for n in reach:
+            more = set().union(*(reach[c] for c in reach[n])) - reach[n]
+            reach[n] |= more
+            grown = grown or bool(more)
+    return {n for n in reach if n in reach[n]}
+
+
+def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeout_ms: int, bare: bool = False) -> tuple[bool, str]:
+    """Each function against its namesake. Where the calls of a recursion are followed to a different depth in the
+    two (its members copied into each other), it is tried again with every call to a function that is on a cycle in
+    AFTER left as an event: two such events are the same call, by the very equality shown for each function of that
+    name (induction on the depth of the calls), so all of them must hold. What `one_value` finds is left out of both
+    first, unless `bare`."""
+    for fn in [] if bare else [*b_mod.funcs.values(), *a_mod.funcs.values()]:
+        one_value(fn)
+    targets = [func_filter] if func_filter else sorted(b_mod.funcs.keys())
+    if any(fn not in b_mod.funcs for fn in targets):
+        return False, f"no function {func_filter} in BEFORE"
+    got = {}
+    for cut in (set(), on_cycles(a_mod) & on_cycles(b_mod)):
+        b_mod.cut = a_mod.cut = cut
+        for fn in targets:
+            if fn not in got or not got[fn][0]:
+                got[fn] = verify_func(b_mod, a_mod, fn, timeout_ms)
+                if not got[fn][0] and a_mod.loops and len(a_mod.loops) == len(b_mod.loops):
+                    again = verify_func(b_mod, a_mod, fn, timeout_ms, related=True)
+                    got[fn] = again if again[0] else (False, f"{got[fn][1]}; related: {again[1]}")
+        if not cut and all(ok for ok, _ in got.values()):
+            break
+    b_mod.cut = a_mod.cut = set()
+    return all(ok for ok, _ in got.values()), "\n".join(m for _, m in got.values())
+
+
+# ---------------------------------------------------------------------------
+# Bit-width rule prover (check-rules)
+# ---------------------------------------------------------------------------
+
+def prove_rules(timeout_ms: int) -> tuple[bool, str]:
+    rules = [
+        ("add_zero", lambda x, y, w: (x + bv_val(0, w), x)),
+        ("sub_zero", lambda x, y, w: (x - bv_val(0, w), x)),
+        ("sub_self", lambda x, y, w: (x - x, bv_val(0, w))),
+        ("mul_zero", lambda x, y, w: (x * bv_val(0, w), bv_val(0, w))),
+        ("mul_one", lambda x, y, w: (x * bv_val(1, w), x)),
+        ("mul_two_shl", lambda x, y, w: (x * bv_val(2, w), x << bv_val(1, w))),
+        ("and_zero", lambda x, y, w: (x & bv_val(0, w), bv_val(0, w))),
+        ("and_allones", lambda x, y, w: (x & bv_val(-1, w), x)),
+        ("and_self", lambda x, y, w: (x & x, x)),
+        ("or_zero", lambda x, y, w: (x | bv_val(0, w), x)),
+        ("or_allones", lambda x, y, w: (x | bv_val(-1, w), bv_val(-1, w))),
+        ("or_self", lambda x, y, w: (x | x, x)),
+        ("xor_zero", lambda x, y, w: (x ^ bv_val(0, w), x)),
+        ("xor_self", lambda x, y, w: (x ^ x, bv_val(0, w))),
+        ("add_comm", lambda x, y, w: (x + y, y + x)),
+        ("mul_comm", lambda x, y, w: (x * y, y * x)),
+        ("shl_zero", lambda x, y, w: (x << bv_val(0, w), x)),
+        ("shr_u_zero", lambda x, y, w: (z3.LShR(x, bv_val(0, w)), x)),
+        ("shr_s_zero", lambda x, y, w: (x >> bv_val(0, w), x)),
+        ("rotl_zero", lambda x, y, w: (z3.RotateLeft(x, bv_val(0, w)), x)),
+        ("zero_shl", lambda x, y, w: (bv_val(0, w) << (y & bv_val(w - 1, w)), bv_val(0, w))),
+        ("zero_shr_u", lambda x, y, w: (z3.LShR(bv_val(0, w), y & bv_val(w - 1, w)), bv_val(0, w))),
+        ("zero_shr_s", lambda x, y, w: (bv_val(0, w) >> (y & bv_val(w - 1, w)), bv_val(0, w))),
+        ("zero_rotl", lambda x, y, w: (z3.RotateLeft(bv_val(0, w), y & bv_val(w - 1, w)), bv_val(0, w))),
+        ("icmp_eq_self", lambda x, y, w: (x == x, z3.BoolVal(True))),
+        ("icmp_ne_self", lambda x, y, w: (x != x, z3.BoolVal(False))),
+        ("select_same", lambda x, y, w: (z3.If(z3.Extract(0, 0, x) == 1, y, y), y)),
+    ]
+    checked = 0
+    for name, fn in rules:
+        for w in ALL_INT_BITS:
+            x = z3.BitVec("x", w)
+            y = z3.BitVec("y", w)
+            lhs, rhs = fn(x, y, w)
+            s = z3.Solver()
+            s.set("timeout", timeout_ms)
+            s.add(lhs != rhs)
+            r = s.check()
+            if r != z3.unsat:
+                return False, f"check-rules: FAIL {name} at i{w}: {r}"
+            checked += 1
+
+    # Width-restricted rules: mul by 2^k == shl k for w >= 2, and zext/trunc roundtrips for w >= 8
+    for w in (8, 16, 32, 64, 128):
+        x = z3.BitVec("x", w)
+        for k in (1, 2, 3, w - 1):
+            s = z3.Solver()
+            s.set("timeout", timeout_ms)
+            s.add((x * bv_val(1 << k, w)) != (x << bv_val(k, w)))
+            if s.check() != z3.unsat:
+                return False, f"check-rules: FAIL mul_pow2_shl at i{w} k={k}"
+            checked += 1
+        b = z3.BitVec("b", 1)
+        for lhs, rhs, rn in (
+            ((z3.ZeroExt(w - 1, b) != bv_val(0, w)), (b == bv_val(1, 1)), "icmp_ne_zext_i1_zero"),
+            ((z3.ZeroExt(w - 1, b) == bv_val(0, w)), ((b ^ bv_val(1, 1)) == bv_val(1, 1)), "icmp_eq_zext_i1_zero"),
+            (z3.Extract(0, 0, z3.ZeroExt(w - 1, b)), b, "trunc_zext_i1"),
+            (z3.Extract(0, 0, z3.SignExt(w - 1, b)), b, "trunc_sext_i1"),
+        ):
+            s = z3.Solver()
+            s.set("timeout", timeout_ms)
+            s.add(lhs != rhs)
+            if s.check() != z3.unsat:
+                return False, f"check-rules: FAIL {rn} at i{w}"
+            checked += 1
+
+    # Division by a constant: what eval_div, div_pow2 and quot_by_high say, against division itself
+    x8 = z3.BitVec("x8", 8)
+    for signed in (False, True):
+        for d in range(1, 128 if signed else 256):
+            exact = x8 / bv_val(d, 8) if signed else z3.UDiv(x8, bv_val(d, 8))
+            if d & (d - 1) == 0:
+                forms = [div_pow2(signed, x8, d.bit_length() - 1)]
+            else:
+                highs = [(m, mul_high(signed, x8, bv_val(m, 8))) for m in range(256)]
+                forms = [q for m, h in highs if (q := quot_by_high(signed, x8, d, m, h, 8)) is not None]
+                if not forms and d < 128:
+                    return False, f"check-rules: FAIL no multiplier for a division by {d}"
+            for q in forms:
+                s = z3.Solver()
+                s.add(q != exact)
+                if s.check() != z3.unsat:
+                    return False, f"check-rules: FAIL division by {d}, signed {signed}"
+                checked += 1
+    for w, ks in ((16, range(15)), (32, (1, 2, 15, 30)), (64, (1, 3)), (128, (1,))):
+        x = z3.BitVec("x", w)
+        for k in ks:
+            s = z3.Solver()
+            s.set("timeout", timeout_ms)
+            s.add(div_pow2(True, x, k) != x / bv_val(1 << k, w))
+            if s.check() != z3.unsat:
+                return False, f"check-rules: FAIL signed division by 2^{k} at i{w}"
+            checked += 1
+    for w in (8, 16, 32, 64, 128):  # the remainder from the quotient, and the bits themselves
+        x = z3.BitVec("x", w)
+        for signed in (False, True):
+            for k in range(0, w - 1 if signed else w):
+                s = z3.Solver()
+                s.set("timeout", timeout_ms)
+                s.add(rem_pow2(signed, x, k) != x - (div_pow2(signed, x, k) << bv_val(k, w)))
+                if s.check() != z3.unsat:
+                    return False, f"check-rules: FAIL remainder by 2^{k} at i{w}, signed {signed}"
+                checked += 1
+
+    # Negative sanity check: sdiv(x, 2) == ashr(x, 1) MUST be refuted at i8
+    s_bad = z3.Solver()
+    s_bad.add((x8 / bv_val(2, 8)) != (x8 >> bv_val(1, 8)))
+    if s_bad.check() != z3.sat:
+        return False, "check-rules: FAIL negative sanity check (sdiv/2 == ashr 1) was not refuted"
+    return True, f"check-rules: ok ({checked} proofs across i1..i128, 1 false rule refuted)"
+
+
+# ---------------------------------------------------------------------------
+# Self-test: positive transforms (>= 8) and negative misoptimisations (>= 12)
+# ---------------------------------------------------------------------------
+
+def verify_texts(pair: tuple) -> tuple[bool, str]:
+    return verify_modules(parse_gir(pair[0]), parse_gir(pair[1]), None, *pair[2:])
+
+
+def run_selftest(timeout_ms: int) -> tuple[bool, str]:
+    positives = [
+        (
+            "const_fold",
+            """gir 1 ptrbits=64
+func @f(%x: i64) -> (i64) {
+  %a: i64 = const 7
+  %b: i64 = const 11
+  %c: i64 = mul %a, %b
+  %d: i64 = add %x, %c
+  return %d
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64) -> (i64) {
+  %c: i64 = const 77
+  %d: i64 = add %x, %c
+  return %d
+}""",
+        ),
+        (
+            "alg_identity",
+            """gir 1 ptrbits=64
+func @f(%x: i64) -> (i64) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %a: i64 = add %x, %z
+  %b: i64 = mul %a, %one
+  %c: i64 = xor %x, %x
+  %d: i64 = add %b, %c
+  return %d
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64) -> (i64) {
+  return %x
+}""",
+        ),
+        (
+            "i128_fold",
+            """gir 1 ptrbits=64
+func @f(%x: i128) -> (i128) {
+  %a: i128 = const 10
+  %b: i128 = const 5
+  %c: i128 = add %a, %b
+  %d: i128 = add %x, %c
+  return %d
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i128) -> (i128) {
+  %c: i128 = const 15
+  %d: i128 = add %x, %c
+  return %d
+}""",
+        ),
+        (
+            "dead_pure_dce",
+            """gir 1 ptrbits=64
+func @f(%x: i64, %y: i64) -> (i64) {
+  %d1: i64 = mul %x, %y
+  %d2: i64 = add %d1, %x
+  return %x
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64, %y: i64) -> (i64) {
+  return %x
+}""",
+        ),
+        (
+            "gvn_cse",
+            """gir 1 ptrbits=64
+func @f(%x: i64, %y: i64) -> (i64) {
+  %a: i64 = add %x, %y
+  %b: i64 = add %x, %y
+  %c: i64 = xor %a, %b
+  return %c
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64, %y: i64) -> (i64) {
+  %z: i64 = const 0
+  return %z
+}""",
+        ),
+        (
+            "mem2reg_slot_promote",
+            """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, st) {
+  %p: ptr, $s1 = slot $s size=8 align=8
+  $s2 = store %p, %x, $s1 align=8
+  %v: i64, $s3 = load %p, $s2 align=8
+  return %v, $s3
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, st) {
+  return %x, $s
+}""",
+        ),
+        (
+            "zfill_elim_valid",
+            """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, st) {
+  %p: ptr, $s1 = slot $s size=8 align=8
+  $s2 = store %p, %x, $s1 align=8
+  %v: i64, $s3 = load %p, $s2 align=8
+  return %v, $s3
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, st) {
+  %p: ptr, $s1 = slot $s size=8 align=8 zfill=0
+  $s2 = store %p, %x, $s1 align=8
+  %v: i64, $s3 = load %p, $s2 align=8
+  return %v, $s3
+}""",
+        ),
+        (
+            "dead_local_store",
+            """gir 1 ptrbits=64
+func @f(%x: i64, %y: i64, $s) -> (i64, st) {
+  %p: ptr, $s1 = slot $s size=8 align=8
+  $s2 = store %p, %x, $s1 align=8
+  $s3 = store %p, %y, $s2 align=8
+  %v: i64, $s4 = load %p, $s3 align=8
+  return %v, $s4
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64, %y: i64, $s) -> (i64, st) {
+  %p: ptr, $s1 = slot $s size=8 align=8
+  $s2 = store %p, %y, $s1 align=8
+  %v: i64, $s3 = load %p, $s2 align=8
+  return %v, $s3
+}""",
+        ),
+        (
+            "licm_pure_valid",
+            """gir 1 ptrbits=64
+func @f(%n: i64, %a: i64, %b: i64) -> (i64) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64 = loop (%i: i64 = %z, %acc: i64 = %z) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %acc
+    } else {
+      yield
+    }
+    %inv: i64 = add %a, %b
+    %acc2: i64 = add %acc, %inv
+    %i2: i64 = add %i, %one
+    next %i2, %acc2
+  }
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%n: i64, %a: i64, %b: i64) -> (i64) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %inv: i64 = add %a, %b
+  %r: i64 = loop (%i: i64 = %z, %acc: i64 = %z) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %acc
+    } else {
+      yield
+    }
+    %acc2: i64 = add %acc, %inv
+    %i2: i64 = add %i, %one
+    next %i2, %acc2
+  }
+  return %r
+}""",
+        ),
+        (
+            "licm_beside_store",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    %w: i64 = mul %n, %n
+    $m = store %p, %w, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %one
+  return %t, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %w: i64 = mul %n, %n
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = store %p, %w, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %one
+  return %t, $e
+}""",
+        ),
+        (
+            "call_copied",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %r: i64, $s1 = call @g(%a, %b, $s)
+  return %r, $s1
+}""",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %a, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %b, %z
+  %r: i64, $s3 = block {
+    $s2 = if %e {
+      exit 1, %a, $s1
+    } else {
+      yield $s1
+    }
+    %d: i64 = sub %a, %b
+    yield %d, $s2
+  }
+  return %r, $s3
+}""",
+        ),
+        (
+            "lanes_swap_and_mask",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %s: v4xi32 = add %a, %b
+  %m: v4xi32 = vicmp.slt %a, %b
+  %r: v4xi32 = vsel %m, %s, %a
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %s: v4xi32 = add %b, %a
+  %m: v4xi32 = vicmp.sge %a, %b
+  %r: v4xi32 = vsel %m, %a, %s
+  return %r
+}""",
+        ),
+        (
+            "lanes_one_by_one",
+            """gir 1 ptrbits=64
+func @f(%a: v2xf64, %b: v2xf64) -> (v2xf64) {
+  %r: v2xf64 = fadd %a, %b
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%a: v2xf64, %b: v2xf64) -> (v2xf64) {
+  %a0: f64 = extract %a lane=0
+  %a1: f64 = extract %a lane=1
+  %b0: f64 = extract %b lane=0
+  %b1: f64 = extract %b lane=1
+  %s0: f64 = fadd %a0, %b0
+  %s1: f64 = fadd %a1, %b1
+  %t: v2xf64 = splat %s0
+  %r: v2xf64 = insert %t, %s1 lane=1
+  return %r
+}""",
+        ),
+        (
+            "lanes_load_after_store",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %a: v4xi32, $s) -> (v4xi32, st) {
+  $t = store %p, %a, $s align=4
+  %r: v4xi32, $u = load %p, $t align=4
+  return %r, $u
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %a: v4xi32, $s) -> (v4xi32, st) {
+  $t = store %p, %a, $s align=4
+  return %a, $t
+}""",
+        ),
+    ]
+
+    negatives = [
+        (
+            "bad_lanes_carry",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %r: v4xi32 = add %a, %b
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %x: i128 = bitcast %a
+  %y: i128 = bitcast %b
+  %z: i128 = add %x, %y
+  %r: v4xi32 = bitcast %z
+  return %r
+}""",
+        ),
+        (
+            "bad_lanes_unsigned",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %r: v4xi32 = vicmp.slt %a, %b
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %r: v4xi32 = vicmp.ult %a, %b
+  return %r
+}""",
+        ),
+        (
+            "bad_lanes_order",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32) -> (i32) {
+  %r: i32 = extract %a lane=1
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%a: v4xi32) -> (i32) {
+  %r: i32 = extract %a lane=2
+  return %r
+}""",
+        ),
+        (
+            "bad_lanes_vsel_arms",
+            """gir 1 ptrbits=64
+func @f(%m: v4xi32, %a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %r: v4xi32 = vsel %m, %a, %b
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%m: v4xi32, %a: v4xi32, %b: v4xi32) -> (v4xi32) {
+  %r: v4xi32 = vsel %m, %b, %a
+  return %r
+}""",
+        ),
+        (
+            "bad_lanes_shuffle_wraps",
+            """gir 1 ptrbits=64
+func @f(%a: v16xi8, %i: v16xi8) -> (v16xi8) {
+  %r: v16xi8 = shuffle %a, %i
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%a: v16xi8, %i: v16xi8) -> (v16xi8) {
+  %c: i8 = const 15
+  %k: v16xi8 = splat %c
+  %j: v16xi8 = and %i, %k
+  %r: v16xi8 = shuffle %a, %j
+  return %r
+}""",
+        ),
+        (
+            "bad_lanes_half_stored",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %a: v2xi64, %x: i64, $s) -> (v2xi64, st) {
+  $t = store %p, %a, $s align=8
+  %e: i64 = const 8
+  %q: ptr = ptradd %p, %e
+  $u = store %q, %x, $t align=8
+  %r: v2xi64, $v = load %p, $u align=8
+  return %r, $v
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %a: v2xi64, %x: i64, $s) -> (v2xi64, st) {
+  $t = store %p, %a, $s align=8
+  %e: i64 = const 8
+  %q: ptr = ptradd %p, %e
+  $u = store %q, %x, $t align=8
+  return %a, $u
+}""",
+        ),
+        (
+            "bad_i8_trunc",
+            """gir 1 ptrbits=64
+func @f(%x: i8) -> (i64) {
+  %c: i8 = const 1
+  %a: i8 = add %x, %c
+  %r: i64 = zext %a
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i8) -> (i64) {
+  %e: i64 = zext %x
+  %c: i64 = const 1
+  %r: i64 = add %e, %c
+  return %r
+}""",
+        ),
+        (
+            "bad_shr_sign",
+            """gir 1 ptrbits=64
+func @f(%x: i64) -> (i64) {
+  %c: i64 = const 1
+  %r: i64 = shr.s %x, %c
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%x: i64) -> (i64) {
+  %c: i64 = const 1
+  %r: i64 = shr.u %x, %c
+  return %r
+}""",
+        ),
+        (
+            "bad_trap_order_swap",
+            """gir 1 ptrbits=64
+trap 1 "a" exit=1
+trap 2 "b" exit=2
+func @f(%c1: i1, %c2: i1, $s) -> (st) {
+  $s1 = trapif %c1, 1, $s
+  $s2 = trapif %c2, 2, $s1
+  return $s2
+}""",
+            """gir 1 ptrbits=64
+trap 1 "a" exit=1
+trap 2 "b" exit=2
+func @f(%c1: i1, %c2: i1, $s) -> (st) {
+  $s1 = trapif %c2, 2, $s
+  $s2 = trapif %c1, 1, $s1
+  return $s2
+}""",
+        ),
+        (
+            "bad_div_trap_dropped",
+            """gir 1 ptrbits=64
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %r: i64, $s1 = div.s %a, %b, $s
+  return %r, $s1
+}""",
+            """gir 1 ptrbits=64
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %r: i64 = div.s.nt %a, %b
+  return %r, $s
+}""",
+        ),
+        (
+            "bad_zfill_elim_unread_zero",
+            """gir 1 ptrbits=64
+func @f($s) -> (i64, st) {
+  %p: ptr, $s1 = slot $s size=8 align=8
+  %v: i64, $s2 = load %p, $s1 align=8
+  return %v, $s2
+}""",
+            """gir 1 ptrbits=64
+func @f($s) -> (i64, st) {
+  %p: ptr, $s1 = slot $s size=8 align=8 zfill=0
+  %v: i64, $s2 = load %p, $s1 align=8
+  return %v, $s2
+}""",
+        ),
+        (
+            "bad_drop_caller_store",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %v: i64, $s) -> (st) {
+  $s1 = store %p, %v, $s align=8
+  return $s1
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %v: i64, $s) -> (st) {
+  return $s
+}""",
+        ),
+        (
+            "bad_delete_infinite_loop",
+            """gir 1 ptrbits=64
+func @f(%n: i64) -> (i64) {
+  %z: i64 = const 0
+  %r: i64 = loop (%i: i64 = %z) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %z
+    } else {
+      yield
+    }
+    next %i
+  }
+  return %r
+}""",
+            """gir 1 ptrbits=64
+func @f(%n: i64) -> (i64) {
+  %z: i64 = const 0
+  return %z
+}""",
+        ),
+        (
+            "bad_hoist_trap_from_if",
+            """gir 1 ptrbits=64
+trap 1 "boom" exit=1
+func @f(%c: i1, $s) -> (st) {
+  if %c {
+    $s1 = trapif %c, 1, $s
+    yield
+  } else {
+    yield
+  }
+  return $s
+}""",
+            """gir 1 ptrbits=64
+trap 1 "boom" exit=1
+func @f(%c: i1, $s) -> (st) {
+  %t: i1 = const 1
+  $s1 = trapif %t, 1, $s
+  return $s1
+}""",
+        ),
+        (
+            "bad_hoist_div_from_loop",
+            """gir 1 ptrbits=64
+func @f(%n: i64, %a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, $sr = loop (%i: i64 = %z, %acc: i64 = %z, $sl = $s) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %acc, $sl
+    } else {
+      yield
+    }
+    %q: i64, $s1 = div.s %a, %b, $sl
+    %acc2: i64 = add %acc, %q
+    %i2: i64 = add %i, %one
+    next %i2, %acc2, $s1
+  }
+  return %r, $sr
+}""",
+            """gir 1 ptrbits=64
+func @f(%n: i64, %a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %q: i64, $s0 = div.s %a, %b, $s
+  %r: i64, $sr = loop (%i: i64 = %z, %acc: i64 = %z, $sl = $s0) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %acc, $sl
+    } else {
+      yield
+    }
+    %acc2: i64 = add %acc, %q
+    %i2: i64 = add %i, %one
+    next %i2, %acc2, $sl
+  }
+  return %r, $sr
+}""",
+        ),
+        (
+            "bad_loop_store",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = store %p, %i, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %one
+  return %t, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = store %p, %j, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %one
+  return %t, $e
+}""",
+        ),
+        (
+            "bad_store_before_loop",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = store %p, %i, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %one
+  return %t, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  $a = store %p, %n, $s align=8
+  %r: i64, $e = loop (%i: i64 = %z, $l = $a) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = store %p, %i, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %one
+  return %t, $e
+}""",
+        ),
+        (
+            "bad_after_loop",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = store %p, %i, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %one
+  return %t, $e
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = store %p, %i, $l align=8
+    next %j, $m
+  }
+  %t: i64 = add %r, %r
+  return %t, $e
+}""",
+        ),
+        (
+            "bad_call_in_loop_gone",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%n: i64, $s) -> (st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    $m = call @g(%i, $l)
+    next %j, $m
+  }
+  return $e
+}""",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%n: i64, $s) -> (st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  $e = loop (%i: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %i, %n
+    if %d {
+      exit 1, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    next %j, $l
+  }
+  return $e
+}""",
+        ),
+        (
+            "bad_load_kept_past_call",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%p: ptr, %x: i64, $s) -> (i64, st) {
+  $a = store %p, %x, $s align=8
+  $b = call @g(%x, $a)
+  %v: i64, $c = load %p, $b align=8
+  return %v, $c
+}""",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%p: ptr, %x: i64, $s) -> (i64, st) {
+  $a = store %p, %x, $s align=8
+  $b = call @g(%x, $a)
+  return %x, $b
+}""",
+        ),
+        (
+            "bad_store_moved_past_call",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%p: ptr, %x: i64, $s) -> (st) {
+  $a = store %p, %x, $s align=8
+  $b = call @g(%x, $a)
+  return $b
+}""",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%p: ptr, %x: i64, $s) -> (st) {
+  $b = call @g(%x, $s)
+  $a = store %p, %x, $b align=8
+  return $a
+}""",
+        ),
+        (
+            "bad_volatile_value",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %x: i64, %y: i64, $s) -> (st) {
+  $a = store %p, %x, $s align=8 volatile
+  $b = store %p, %y, $a align=8 volatile
+  return $b
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %x: i64, %y: i64, $s) -> (st) {
+  $a = store %p, %y, $s align=8 volatile
+  $b = store %p, %y, $a align=8 volatile
+  return $b
+}""",
+        ),
+        (
+            "bad_memcpy_source",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %q: ptr, %n: i64, $s) -> (st) {
+  $a = memcpy %p, %q, %n, $s align=1
+  return $a
+}""",
+            """gir 1 ptrbits=64
+func @f(%p: ptr, %q: ptr, %n: i64, $s) -> (st) {
+  $a = memcpy %p, %p, %n, $s align=1
+  return $a
+}""",
+        ),
+        (
+            "bad_call_in_one_arm",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%c: i1, %x: i64, $s) -> (st) {
+  $r = if %c {
+    $a = call @g(%x, $s)
+    yield $a
+  } else {
+    $b = call @g2(%x, %x, $s)
+    yield $b
+  }
+  return $r
+}""",
+            """gir 1 ptrbits=64
+extern @g(i64, st) -> (st)
+extern @g2(i64, i64, st) -> (st)
+func @f(%c: i1, %x: i64, $s) -> (st) {
+  %z: i64 = const 0
+  $r = if %c {
+    $a = call @g(%x, $s)
+    yield $a
+  } else {
+    $b = call @g2(%x, %z, $s)
+    yield $b
+  }
+  return $r
+}""",
+        ),
+        (
+            "bad_store_past_trapif",
+            """gir 1 ptrbits=64
+trap 1 "fail" exit=1
+func @f(%p: ptr, %v: i64, %c: i1, $s) -> (st) {
+  $s1 = trapif %c, 1, $s
+  $s2 = store %p, %v, $s1 align=8
+  return $s2
+}""",
+            """gir 1 ptrbits=64
+trap 1 "fail" exit=1
+func @f(%p: ptr, %v: i64, %c: i1, $s) -> (st) {
+  $s1 = store %p, %v, $s align=8
+  $s2 = trapif %c, 1, $s1
+  return $s2
+}""",
+        ),
+        (
+            "call_copied_args_swapped",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %r: i64, $s1 = call @g(%a, %b, $s)
+  return %r, $s1
+}""",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %b, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %a, %z
+  %r: i64, $s3 = block {
+    $s2 = if %e {
+      exit 1, %b, $s1
+    } else {
+      yield $s1
+    }
+    %d: i64 = sub %b, %a
+    yield %d, $s2
+  }
+  return %r, $s3
+}""",
+        ),
+        (
+            "call_copied_trap_lost",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %r: i64, $s1 = call @g(%a, %b, $s)
+  return %r, $s1
+}""",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %a, %z
+  %e: i1 = icmp.eq %b, %z
+  %r: i64, $s3 = block {
+    $s2 = if %e {
+      exit 1, %a, $s
+    } else {
+      yield $s
+    }
+    %d: i64 = sub %a, %b
+    yield %d, $s2
+  }
+  return %r, $s3
+}""",
+        ),
+        (
+            "call_copied_early_return_wrong",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %r: i64, $s1 = call @g(%a, %b, $s)
+  return %r, $s1
+}""",
+            """gir 1 ptrbits=64
+trap 1 "neg" exit=1
+func @g(%x: i64, %y: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %x, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %y, %z
+  $s2 = if %e {
+    return %x, $s1
+  } else {
+    yield $s1
+  }
+  %d: i64 = sub %x, %y
+  return %d, $s2
+}
+func @f(%a: i64, %b: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %n: i1 = icmp.slt %a, %z
+  $s1 = trapif %n, $s code=1
+  %e: i1 = icmp.eq %b, %z
+  %r: i64, $s3 = block {
+    $s2 = if %e {
+      exit 1, %b, $s1
+    } else {
+      yield $s1
+    }
+    %d: i64 = sub %a, %b
+    yield %d, $s2
+  }
+  return %r, $s3
+}""",
+        ),
+    ]
+
+    # the same rewrite, right when the classes are stated disjoint and wrong when they are not
+    disjoint_case = ("""gir 1 ptrbits=64
+disjoint 1 2 cert=5
+func @f(%p: ptr, %q: ptr, %x: i32, $s) -> (i32, st) {
+  %a: i32, $1 = load %p, $s align=4 class=1
+  $2 = store %q, %x, $1 align=4 class=CC
+  %b: i32, $3 = load %p, $2 align=4 class=1
+  %c: i32 = add %a, %b
+  return %c, $3
+}""", """gir 1 ptrbits=64
+disjoint 1 2 cert=5
+func @f(%p: ptr, %q: ptr, %x: i32, $s) -> (i32, st) {
+  %a: i32, $1 = load %p, $s align=4 class=1
+  $2 = store %q, %x, $1 align=4 class=CC
+  %c: i32 = add %a, %a
+  return %c, $2
+}""")
+    positives.append(("a store of a disjoint class", *[t.replace("CC", "2") for t in disjoint_case]))
+    negatives.append(("a store of a class nothing is said of", *[t.replace("CC", "3") for t in disjoint_case]))
+    negatives.append(("a claim only the output makes", disjoint_case[0].replace("disjoint 1 2 cert=5\n", "").replace("CC", "2"), disjoint_case[1].replace("CC", "2")))
+
+    fact_case = """gir 1 ptrbits=64
+trap 1 "range" exit=1
+func @f(%x: i32, $s) -> (i32, st) {
+  %k: i32 = const KK
+  fact %x lo=-3 hi=9 cert=4
+  %c: i1 = icmp.sgt %x, %k
+  $1 = trapif %c, $s code=1
+  return %x, $1
+}"""
+    fact_gone = fact_case.replace("  $1 = trapif %c, $s code=1\n", "").replace("%x, $1", "%x, $s")
+    positives.append(("a check a fact makes needless", *[t.replace("KK", "9") for t in (fact_case, fact_gone)]))
+    negatives.append(("a check a fact does not cover", *[t.replace("KK", "8") for t in (fact_case, fact_gone)]))
+    no_fact = fact_case.replace("  fact %x lo=-3 hi=9 cert=4\n", "")
+    negatives.append(("a fact only the output states", *[t.replace("KK", "9") for t in (no_fact, fact_gone)]))
+
+    through = """gir 1 ptrbits=64
+extern @a(i32, st) -> (i32, st)
+extern @b(i32, st) -> (i32, st)
+func @f(%x: i32, $s) -> (i32, st) {
+  %p: ptr = symaddr @a
+  %q: ptr = symaddr @b
+  %r: i32, $1 = calli %p(%x, $s)
+  return %r, $1
+}"""
+    positives.append(("a call through another name of the same pointer", through, through.replace("%p", "%z")))
+    negatives.append(("a call through another pointer of the same name", through, through.replace("@a\n  %q", "@b\n  %q")))
+
+    sw = """gir 1 ptrbits=64
+func @f(%x: i8, %y: i32) -> (i32) {
+  %r: i32 = switch %x {
+    case 1 {
+      %a: i32 = add %y, %y
+      yield %a
+    }
+    case 200 {
+      yield %y
+    }
+    default {
+      %z: i32 = const 0
+      yield %z
+    }
+  }
+  return %r
+}"""
+    ifs = """gir 1 ptrbits=64
+func @f(%x: i8, %y: i32) -> (i32) {
+  %k: i8 = const -56
+  %one: i8 = const 1
+  %z: i32 = const 0
+  %a: i32 = add %y, %y
+  %c: i1 = icmp.eq %x, %k
+  %d: i1 = icmp.eq %x, %one
+  %s: i32 = select %c, %y, %z
+  %r: i32 = select %d, %a, %s
+  return %r
+}"""
+    positives.append(("a switch as selects", sw, ifs))
+    negatives.append(("a switch with a case off by one", sw, ifs.replace("const -56", "const -55")))
+
+    flt = """gir 1 ptrbits=64
+func @f(%x: f64, %y: f64, $s) -> (i32, f64, st) {
+  %k: f64 = const 0x1.8p+0
+  %a: f64 = fadd %x, %k
+  %n: f64 = fneg %a
+  %m: f64 = fneg %n
+  %b: f64 = fmul %m, %y
+  %i: i32, $1 = fcvt.s %b, $s
+  return %i, %b, $1
+}"""
+    flt_short = flt.replace("  %n: f64 = fneg %a\n  %m: f64 = fneg %n\n", "").replace("fmul %m", "fmul %a")
+    positives.append(("two float negations gone", flt, flt_short))
+    negatives.append(("float operands of an addition taken from another", flt, flt_short.replace("fadd %x", "fadd %y")))
+    negatives.append(("a float constant off by the last bit", flt, flt_short.replace("0x1.8p+0", "0x1.8000000000001p+0")))
+    negatives.append(("a float conversion that no longer traps", flt, flt_short.replace("%i: i32, $1 = fcvt.s %b, $s", "%i: i32 = fcvt.s.nt %b").replace("%b, $1", "%b, $s")))
+
+    atom = """gir 1 ptrbits=64
+func @f(%p: ptr, $s) -> (i64, st) {
+  %one: i64 = const 1
+  %a: i64, $1 = aload.acquire %p, $s
+  %b: i64, $2 = armw.add.seq_cst %p, %one, $1
+  %r: i64 = add %a, %b
+  return %r, $2
+}"""
+    positives.append(("atomics left as they are", atom, atom.replace("add %a, %b", "add %b, %a")))
+    negatives.append(("an atomic of a weaker order", atom, atom.replace("armw.add.seq_cst", "armw.add.relaxed")))
+    negatives.append(("an atomic load gone", atom, atom.replace("  %a: i64, $1 = aload.acquire %p, $s\n", "").replace("%one, $1", "%one, $s").replace("add %a, %b", "add %b, %b")))
+
+    ovf = """gir 1 ptrbits=64
+func @f(%x: i16, %y: i16) -> (i16, i1) {
+  %a: i16, %o: i1 = OP %x, %y
+  return %a, %o
+}"""
+    add_u = """gir 1 ptrbits=64
+func @f(%x: i16, %y: i16) -> (i16, i1) {
+  %a: i16 = add %x, %y
+  %o: i1 = icmp.PRED %a, %x
+  return %a, %o
+}"""
+    positives.append(("an unsigned overflow as a comparison", ovf.replace("OP", "addo.u"), add_u.replace("PRED", "ult")))
+    negatives.append(("a signed overflow as that comparison", ovf.replace("OP", "addo.s"), add_u.replace("PRED", "ult")))
+    negatives.append(("that comparison taking an equal sum", ovf.replace("OP", "addo.u"), add_u.replace("PRED", "ule")))
+
+    div7 = """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, i64, st) {
+  %d: i64 = const 7
+  %q: i64, $1 = div.u %x, %d, $s
+  %r: i64, $2 = rem.u %x, %d, $1
+  return %q, %r, $2
+}"""
+    mul7 = """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, i64, st) {
+  %m: i64 = const 0x2492492492492493
+  %one: i64 = const 1
+  %two: i64 = const 2
+  %d: i64 = const 7
+  %t: i64 = mulhi.u %x, %m
+  %a: i64 = sub %x, %t
+  %b: i64 = shr.u %a, %one
+  %c: i64 = add %b, %t
+  %q: i64 = shr.u %c, %two
+  %p: i64 = mul %q, %d
+  %r: i64 = sub %x, %p
+  return %q, %r, $s
+}"""
+    positives.append(("a 64-bit division by 7 as a multiplication", div7, mul7))
+    negatives.append(("that multiplier one too small", div7, mul7.replace("492493", "492492")))
+    negatives.append(("one shift too many", div7, mul7.replace("%two: i64 = const 2", "%two: i64 = const 3")))
+    sdiv = """gir 1 ptrbits=64
+func @f(%x: i32, $s) -> (i32, st) {
+  %d: i32 = const -10
+  %q: i32, $1 = div.s %x, %d, $s
+  return %q, $1
+}"""
+    smul = """gir 1 ptrbits=64
+func @f(%x: i32, $s) -> (i32, st) {
+  %m: i32 = const 0x66666667
+  %two: i32 = const 2
+  %w: i32 = const 31
+  %z: i32 = const 0
+  %h: i32 = mulhi.s %x, %m
+  %a: i32 = shr.s %h, %two
+  %n: i32 = shr.u %x, %w
+  %b: i32 = add %a, %n
+  %q: i32 = sub %z, %b
+  return %q, $s
+}"""
+    positives.append(("a signed division by -10", sdiv, smul))
+    negatives.append(("a signed division that rounds down", sdiv, smul.replace("add %a, %n", "add %a, %z")))
+
+    # Loops that carry other values than before: slots that became parameters
+    slots = """gir 1 ptrbits=64
+func @f(%n: i64, %p: ptr, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %a: ptr, $1 = slot $s size=8 align=8
+  %b: ptr, $2 = slot $1 size=8 align=8
+  %c: ptr, $3 = slot $2 size=8 align=8
+  $4 = store %b, %one, $3 align=8
+  $5 = store %c, %n, $4 align=8
+  $e = loop ($l = $5) {
+    %x: i64, $6 = load %a, $l align=8
+    %m: i64, $7 = load %c, $6 align=8
+    %d: i1 = icmp.sge %x, %m
+    if %d {
+      exit 1, $7
+    } else {
+      yield
+    }
+    %y: i64, $8 = load %b, $7 align=8
+    %w: i64 = mul %y, %x
+    $9 = store %p, %w, $8 align=8
+    %t: i64 = add %y, %x
+    $10 = store %b, %t, $9 align=8
+    %j: i64 = add %x, %one
+    $11 = store %a, %j, $10 align=8
+    next $11
+  }
+  %r: i64, $12 = load %b, $e align=8
+  %i: i64, $13 = load %a, $12 align=8
+  %v: i64 = sub %r, %i
+  return %v, $13
+}"""
+    values = """gir 1 ptrbits=64
+func @f(%n: i64, %p: ptr, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, %i: i64, $e = loop (%y: i64 = %one, %x: i64 = %z, $l = $s) {
+    %d: i1 = icmp.sge %x, %n
+    if %d {
+      exit 1, %y, %x, $l
+    } else {
+      yield
+    }
+    %w: i64 = mul %x, %y
+    $1 = store %p, %w, $l align=8
+    %t: i64 = add %y, %x
+    %j: i64 = add %x, %one
+    next %t, %j, $1
+  }
+  %v: i64 = sub %r, %i
+  return %v, $e
+}"""
+    positives.append(("slots that became loop parameters", slots, values))
+    for what, old, new in (
+        ("the wrong first value", "%y: i64 = %one", "%y: i64 = %z"),
+        ("a parameter that forgets its round", "next %t, %j", "next %y, %j"),
+        ("two parameters changed places", "next %t, %j", "next %j, %t"),
+        ("the two results changed places", "exit 1, %y, %x", "exit 1, %x, %y"),
+        ("a value one round too new", "mul %x, %y", "mul %x, %one"),
+        ("another end", "icmp.sge %x, %n", "icmp.sgt %x, %n"),
+        ("a store gone", "$1 = store %p, %w, $l align=8", "$1 = store %p, %z, $l align=8"),
+        ("a result from the round before the last", "%v: i64 = sub %r, %i", "%v: i64 = sub %r, %n"),
+        ("a loop that never ends", "next %t, %j", "next %t, %x"),
+    ):
+        assert old in values
+        negatives.append((f"slots that became loop parameters, and {what}", slots, values.replace(old, new)))
+    # what an observer sees on the way is compared as well
+    seen, sees = (t.replace("store %p, %w, $8 align=8", "store %p, %w, $8 align=8 volatile").replace(
+        "store %p, %w, $l align=8", "store %p, %w, $l align=8 volatile") for t in (slots, values))
+    positives.append(("slots that became loop parameters beside a volatile store", seen, sees))
+    negatives.append(("another volatile store of a loop whose slots became parameters", seen, sees.replace(
+        "$1 = store %p, %w, $l align=8 volatile", "$0 = store %p, %z, $l align=8 volatile\n    $1 = store %p, %w, $0 align=8")))
+    negatives.append(("a volatile store of another value there", seen, sees.replace(
+        "$1 = store %p, %w, $l align=8 volatile", "$0 = store %p, %x, $l align=8 volatile\n    $1 = store %p, %w, $0 align=8")))
+    # a slot another store may reach is no parameter
+    reach = slots.replace("store %p, %w", "store %q, %w").replace("    %w: i64 = mul", "    %q: ptr = select %d, %p, %b\n    %w: i64 = mul")
+    leak = reach.replace("select %d", "select %odd").replace("  %a: ptr, $1", "  %odd: i1 = icmp.eq %n, %one\n  %a: ptr, $1")
+    negatives.append(("a slot that a store through a pointer reaches", leak, values))
+    # nested, one parameter that nothing needs, one that never changes
+    spare = values.replace("(%y: i64 = %one,", "(%same: i64 = %n, %y: i64 = %one,").replace("sge %x, %n", "sge %x, %same").replace("next %t", "next %same, %t")
+    positives.append(("a loop parameter that never changes", spare, values))
+    negatives.append(("a loop parameter that does change", spare.replace("next %same", "next %x"), values))
+
+    # Objects: an access stays in the object its pointer was made from
+    head = "gir 1 ptrbits=64\ntrap 1 \"no\" exit=1\n"
+    checked = head + """func @f(%p: ptr, %i: i64, $s) -> (i64, st) {
+  %n: i64 = const 8
+  %three: i64 = const 3
+  %a: ptr, $1 = slot $s size=64 align=8
+  %o: i64 = shl %i, %three
+  %q: ptr = ptradd %a, %o
+  %w: i64 = load %p, $1 align=8
+  %bad: i1 = icmp.uge %i, %n
+  $3 = trapif %bad, $2 code=1
+  %v: i64, $4 = load %q, $3 align=8
+  %r: i64 = add %v, %w
+  return %r, $4
+}""".replace("%w: i64 = load", "%w: i64, $2 = load")
+    early = checked.replace("  $3 = trapif %bad, $2 code=1\n  %v: i64, $4 = load %q, $3 align=8", "  %v: i64, $3 = load %q, $2 align=8\n  $4 = trapif %bad, $3 code=1")
+    assert early != checked
+    positives.append(("a check before its load", checked, checked))
+    negatives.append(("a load before the check that keeps it inside its slot", checked, early))
+    negatives.append(("a load that says more of its address than is known", checked.replace("load %p, $1 align=8", "load %p, $1 align=1"), checked))
+    two = head + """func @g(%i: i64, %j: i64, %x: i64, %p: ptr, $s) -> (i64, st) {
+  %three: i64 = const 3
+  %a: ptr, $1 = slot $s size=800 align=8
+  %b: ptr, $2 = slot $1 size=800 align=8
+  %io: i64 = shl %i, %three
+  %jo: i64 = shl %j, %three
+  %ai: ptr = ptradd %a, %io
+  %to: ptr = ptradd %BASE, %jo
+  $3 = store %ai, %x, $2 align=8
+  $4 = store %to, %j, $3 align=8
+  %v: i64, $5 = load %ai, $4 align=8
+  return %v, $5
+}"""
+    kept = lambda t: t.replace("  return %v", "  return %x")
+    positives.append(("a store to another slot, one through an argument", two.replace("%BASE", "%b"), kept(two.replace("%BASE", "%b"))))
+    positives.append(("a store through an argument beside a slot", two.replace("%BASE", "%p"), kept(two.replace("%BASE", "%p"))))
+    negatives.append(("a store to the same slot at another index", two.replace("%BASE", "%a"), kept(two.replace("%BASE", "%a"))))
+    met = two.replace("%BASE", "%a").replace("add %a, %jo", "add %a, %io")
+    negatives.append(("a store to the same place", met, kept(met)))
+    narrow = two.replace("%BASE", "%a").replace("store %to, %j, $3 align=8", "store %to, %h, $3 align=2").replace("  $3 = store", "  %h: i16 = trunc %j\n  $3 = store")
+    negatives.append(("a store of two bytes into a value kept", narrow, kept(narrow)))
+    gives = head + """struct @S { 0: i64, 8: i64 } size=16 align=8
+func @s(%p: ptr sret @S, $s) -> (st) export {
+  %n: i64 = const 16
+  %z: i8 = const 0
+  $1 = memset %p, %z, %n, $s
+  return $1
+}"""
+    words = gives.replace("%z: i8 = const 0", "%z: i64 = const 0\n  %e: i64 = const 8\n  %q: ptr = ptradd %p, %e").replace(
+        "$1 = memset %p, %z, %n, $s", "$0 = store %p, %z, $s align=8\n  $1 = store %q, %z, $0 align=8")
+    positives.append(("a structure given back, cleared in words its type aligns", gives, words))
+    negatives.append(("the same of a pointer that promises nothing", *(t.replace("%p: ptr sret @S", "%p: ptr") for t in (gives, words))))
+    code = head + """extern func @k(ptr, st) -> (st)
+func @h(%x: i64, %p: ptr, $s) -> (i64, st) {
+  %a: ptr, $1 = slot $s size=8 align=8
+  $2 = store %a, %x, $1 align=8
+  $3 = call @k(%GIVEN, $2)
+  %v: i64, $4 = load %a, $3 align=8
+  return %v, $4
+}"""
+    positives.append(("a slot unknown code never saw", code.replace("%GIVEN", "%p"), kept(code.replace("%GIVEN", "%p"))))
+    negatives.append(("a slot unknown code was given", code.replace("%GIVEN", "%a"), kept(code.replace("%GIVEN", "%a"))))
+    held = code.replace("%GIVEN", "%p").replace("  $2 = store", "  $0 = store %p, %a, $1 align=8\n  $2 = store").replace("store %a, %x, $1", "store %a, %x, $0")
+    negatives.append(("a slot whose address unknown code finds in memory", held, kept(held)))
+    loaded = held.replace("  $3 = call @k(%p, $2)", "  %l: ptr, $9 = load %p, $2 align=8\n  %z: i64 = const 0\n  $3 = store %l, %z, $9 align=8")
+    negatives.append(("a slot written through its address read back", loaded, kept(loaded)))
+    # a return out of a loop of a function copied into its caller, and what products and divisions are taken for
+    inner = head + """func @first(%n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  $e = loop (%i: i64 = %z, $l = $s) {
+    %q: i64 = mul %i, %i
+    %c: i1 = icmp.sgt %q, %n
+    if %c {
+      return %i, $l
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    next %j, $l
+  }
+  return %z, $e
+}
+func @top(%n: i64, $s) -> (i64, st) {
+  %v: i64, $1 = call @first(%n, $s)
+  %r: i64 = add %v, %n
+  return %r, $1
+}"""
+    copy = inner[:inner.index("func @top")] + """func @top(%n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %v: i64, $1 = block {
+    $e = loop (%i: i64 = %z, $l = $s) {
+      %q: i64 = mul %i, %i
+      %c: i1 = icmp.sgt %q, %n
+      if %c {
+        exit 2, %i, $l
+      } else {
+        yield
+      }
+      %j: i64 = add %i, %one
+      next %j, $l
+    }
+    yield %z, $e
+  }
+  %r: i64 = add %v, %n
+  return %r, $1
+}"""
+    positives.append(("a return out of a loop, copied into the caller", inner, copy))
+    negatives.append(("a copy that gives the round before", inner, copy.replace("exit 2, %i, $l", "exit 2, %q, $l")))
+    negatives.append(("a copy of another product", inner, copy.replace("mul %i, %i", "mul %i, %n")))
+    power = head + """func @m(%a: i64, %b: i64, %c: i64, $s) -> (i64, st) {
+  %p: i64 = mul %a, %b
+  %r: i64, $1 = rem.s %p, %c, $s
+  return %r, $1
+}"""
+    positives.append(("a remainder of a product, its factors changed over", power, power.replace("mul %a, %b", "mul %b, %a")))
+    negatives.append(("a remainder of another product", power, power.replace("mul %a, %b", "mul %a, %a")))
+    negatives.append(("a remainder that is a quotient", power, power.replace("rem.s", "div.s")))
+
+    half = two.replace("%BASE, %jo", "%ai, %four").replace("  %to:", "  %four: i64 = const 4\n  %to:").replace("%j, $3 align=8", "%j, $3 align=4")
+    negatives.append(("a store half over a value kept", half, kept(half)))
+
+    # What one_value leaves out. `bare`: the solver alone has to come to the same, so the rule is not its own witness.
+    rounds = """gir 1 ptrbits=64
+func @f(%n: i64, %x: i64, %y: i64, $s) -> (i64, i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, %u: i64, $e = loop (%i: i64 = %z, %a: i64 = %x, %b: i64 = %y, $l = $s) {
+    %go: i1 = icmp.ult %i, %n
+    if %go {
+      yield
+    } else {
+      exit 1, %i, %a, $l
+    }
+    %c: i64, $m = if %go {
+      yield %a, $l
+    } else {
+      yield %a, $l
+    }
+    %j: i64 = add %i, %b
+    next %j, %c, %b, $m
+  }
+  return %r, %u, $e
+}"""
+    slim = """gir 1 ptrbits=64
+func @f(%n: i64, %x: i64, %y: i64, $s) -> (i64, i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %go: i1 = icmp.ult %i, %n
+    if %go {
+      yield
+    } else {
+      exit 1, %i, $l
+    }
+    %j: i64 = add %i, %y
+    next %j, $l
+  }
+  return %r, %x, $e
+}"""
+    positives.append(("parameters and results of one value", rounds, slim))
+    kept_result = slim.replace("%r: i64, $e = loop", "%r: i64, %u: i64, $e = loop").replace("exit 1, %i, $l", "exit 1, %i, %x, $l").replace("return %r, %x", "return %r, %u")
+    one_ways = [("parameters of one value", rounds, kept_result)]
+    twist = rounds.replace("next %j, %c, %b, $m", "next %j, %c, %one, $m")
+    inside = rounds.replace("exit 1, %i, %a, $l", "exit 1, %i, %i, $l")
+    negatives.append(("a parameter another round changes", twist, slim))
+    negatives.append(("a result that is a value of the last round", inside, slim))
+    negatives.append(("an if of two values", rounds.replace("yield %a, $l", "yield %b, $l", 1), slim))
+    negatives.append(("the other parameter's value", rounds, slim.replace("return %r, %x", "return %r, %y")))
+    for name, text, gone in (("rounds", rounds, 4), ("twist", twist, 3), ("inside", inside, 3)):
+        if (n := sum(one_value(f) for f in parse_gir(text).funcs.values())) != gone:
+            return False, f"selftest FAIL one_value left out {n} of {name}, not {gone}"
+
+    # an inner loop left with a number the outer one then asks about, and left with the answer
+    asked = """gir 1 ptrbits=64
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %z, %sum: i64 = %z, $l = $s) {
+    %done: i1 = icmp.uge %i, %n
+    if %done {
+      exit 1, %sum, $l
+    } else {
+      yield
+    }
+    %t: i64, $5 = block {
+      %u: i64, $4 = block {
+        $1 = loop (%k: i64 = %z, $m = $l) {
+          %over: i1 = icmp.uge %k, %i
+          if %over {
+            exit 1, $m
+          } else {
+            yield
+          }
+          %at: ptr = ptradd %p, %k
+          %b: i8, $2 = load %at, $m align=1
+          %w: i64 = zext %b
+          %hit: i1 = icmp.eq %w, %i
+          if %hit {
+            exit 2, %z, $2
+          } else {
+            yield
+          }
+          %k2: i64 = add %k, %one
+          next %k2, $2
+        }
+        yield %one, $1
+      }
+      %q: i1 = icmp.ne %u, %z
+      if %q {
+        %v: i64 = add %sum, %i
+        exit 1, %v, $4
+      } else {
+        yield
+      }
+      yield %sum, $4
+    }
+    %j: i64 = add %i, %one
+    next %j, %t, $5
+  }
+  return %r, $e
+}"""
+    a0, a1 = asked.index("      %u: i64, $4 = block {"), asked.index("      yield %sum, $4")
+    inner = asked[asked.index("        $1 = loop"):asked.index("        yield %one, $1")].replace("exit 2, %z, $2", "exit 2, %sum, $2")
+    straight = asked[:a0] + inner + "      %v: i64 = add %sum, %i\n      yield %v, $1" + asked[a1 + len("      yield %sum, $4"):]
+    positives.append(("a loop left with what the question after it leads to", asked, straight))
+    negatives.append(("a loop left with another value from before it", asked, straight.replace("exit 2, %sum, $2", "exit 2, %n, $2")))
+    negatives.append(("a loop left with a value of its last round", asked, straight.replace("exit 2, %sum, $2", "exit 2, %k, $2")))
+
+    # a loop with two ways out, and a block around it that nothing but its end leaves
+    wrapped = """gir 1 ptrbits=64
+func @f(%n: i64, %m: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %r: i64, $r = block {
+    %q: i64, $q = block {
+      %p: i64, $p = loop (%i: i64 = %z, $l = $s) {
+        %c: i1 = icmp.eq %i, %n
+        if %c {
+          exit 3, %n, $l
+        } else {
+          yield
+        }
+        %d: i1 = icmp.eq %i, %m
+        if %d {
+          exit 1, %m, $l
+        } else {
+          yield
+        }
+        %j: i64 = add %i, %o
+        next %j, $l
+      }
+      yield %p, $p
+    }
+    %t: i64 = add %q, %o
+    yield %t, $q
+  }
+  return %r, $r
+}
+"""
+    bare = wrapped.replace("    %q: i64, $q = block {\n", "").replace("      yield %p, $p\n    }\n", "").replace("add %q, %o", "add %p, %o").replace("yield %t, $q", "yield %t, $p").replace("exit 3, %n", "exit 2, %n")
+    positives.append(("a block around a loop with two ways out gone", wrapped, bare))
+    negatives.append(("a loop's two ways out exchanged", wrapped, bare.replace("exit 2, %n", "exit 9, %n").replace("exit 1, %m", "exit 2, %m").replace("exit 9, %n", "exit 1, %n")))
+    negatives.append(("a loop's farther way out taken for the nearer", wrapped, bare.replace("exit 2, %n", "exit 1, %n")))
+
+    pairs = [(b, a, timeout_ms) for _, b, a in positives + negatives] + [(b, a, timeout_ms, True) for _, b, a in one_ways]
+    with concurrent.futures.ProcessPoolExecutor(min(5, os.cpu_count() or 1)) as pool:
+        rules = pool.submit(prove_rules, timeout_ms)
+        got = list(pool.map(verify_texts, pairs))
+    for (name, _, _), (ok, msg) in zip(positives, got):
+        if not ok:
+            return False, f"selftest FAIL positive {name}: {msg}"
+    for (name, _, _), (ok, msg) in zip(one_ways, got[len(positives) + len(negatives):]):
+        if not ok:
+            return False, f"selftest FAIL bare {name}: {msg}"
+    for (name, _, _), (ok, _) in zip(negatives, got[len(positives):]):
+        if ok:
+            return False, f"selftest FAIL negative {name}: falsely accepted"
+
+    # Negative: check-certs missing drop: certificate
+    bm_c = parse_gir(
+        """gir 1 ptrbits=64
+trap 1 "ovf" exit=1
+func @f(%c: i1, $s) -> (st) {
+  $s1 = trapif %c, 1, $s
+  return $s1
+}"""
+    )
+    am_c_bad = parse_gir(
+        """gir 1 ptrbits=64
+trap 1 "ovf" exit=1
+func @f(%c: i1, $s) -> (st) {
+  return $s
+}"""
+    )
+    am_c_ok = parse_gir(
+        """gir 1 ptrbits=64
+trap 1 "ovf" exit=1
+func @f(%c: i1, $s) -> (st) {
+  ; drop: trapif #1 proven false by fact
+  return $s
+}"""
+    )
+    if check_certs(bm_c, am_c_bad)[0]:
+        return False, "selftest FAIL check-certs accepted missing drop: certificate"
+    if not check_certs(bm_c, am_c_ok)[0]:
+        return False, "selftest FAIL check-certs rejected valid drop: certificate"
+
+    line = "drop: @f trapif code=1 at a:b.c:3: its condition is the constant 0\n"
+    if not check_drops(bm_c, am_c_bad, line)[0]:
+        return False, "selftest FAIL check-certs rejected a check gone and one line for it"
+    for text in ("", line * 2, line.replace("@f", "@g"), "drop: @f\n"):
+        if check_drops(bm_c, am_c_bad, text)[0]:
+            return False, f"selftest FAIL check-certs accepted {text!r} for one check gone"
+
+    rok, rmsg = rules.result()
+    if not rok:
+        return False, f"selftest FAIL {rmsg}"
+
+    return True, f"gir_tv: selftest ok ({len(positives)} positive, {len(negatives)} negative, 7 cert checks, {rmsg})"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="gir_tv.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_ver = sub.add_parser("verify")
+    p_ver.add_argument("before")
+    p_ver.add_argument("after")
+    p_ver.add_argument("--func", default=None)
+    p_ver.add_argument("--timeout-ms", type=int, default=5000)
+    p_ver.add_argument("--require-z3", action="store_true")
+
+    p_rules = sub.add_parser("check-rules")
+    p_rules.add_argument("--timeout-ms", type=int, default=5000)
+    p_rules.add_argument("--require-z3", action="store_true")
+
+    p_cert = sub.add_parser("check-certs")
+    p_cert.add_argument("before")
+    p_cert.add_argument("after")
+    p_cert.add_argument("--drops", help="the file lowend opt --no-pass inline --drops wrote")
+
+    p_self = sub.add_parser("selftest")
+    p_self.add_argument("--timeout-ms", type=int, default=5000)
+    p_self.add_argument("--require-z3", action="store_true")
+
+    args = ap.parse_args()
+
+    if args.cmd == "check-certs":
+        try:
+            bm = parse_gir(open(args.before, encoding="utf-8").read())
+            am = parse_gir(open(args.after, encoding="utf-8").read())
+            drops = open(args.drops, encoding="utf-8").read() if args.drops else None
+        except (OSError, GirParseError) as exc:
+            print(f"gir_tv: {exc}", file=sys.stderr)
+            return 2
+        ok, msg = check_certs(bm, am) if drops is None else check_drops(bm, am, drops)
+        print(msg)
+        return 0 if ok else 1
+
+    if not require_z3(args.require_z3):
+        return 0
+
+    if args.cmd == "check-rules":
+        ok, msg = prove_rules(args.timeout_ms)
+        print(msg)
+        return 0 if ok else 1
+
+    if args.cmd == "selftest":
+        ok, msg = run_selftest(args.timeout_ms)
+        print(msg)
+        return 0 if ok else 1
+
+    if args.cmd == "verify":
+        try:
+            bm = parse_gir(open(args.before, encoding="utf-8").read())
+            am = parse_gir(open(args.after, encoding="utf-8").read())
+        except (OSError, GirParseError) as exc:
+            print(f"gir_tv: {exc}", file=sys.stderr)
+            return 2
+        ok, msg = verify_modules(bm, am, args.func, args.timeout_ms)
+        print(msg)
+        return 0 if ok else 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,32 @@
+; native_crt.gir - lowend's part of tests/rt/rt_crt_win.c: it writes to a FILE * that C opened,
+; frees what C allocated and gives C memory to free.
+gir 1 ptrbits=64
+
+extern @fputs(ptr, ptr, st) -> (i32, st)
+extern @malloc(i64, st) -> (ptr, st)
+extern @free(ptr, st) -> (st)
+extern @strlen(ptr, st) -> (i64, st)
+extern @strcpy(ptr, ptr, st) -> (ptr, st)
+
+func @say(%to: ptr, %text: ptr, $s) -> (i32, st) export {
+  %r: i32, $a = call @fputs(%text, %to, $s)
+  return %r, $a
+}
+
+func @twice(%text: ptr, $s) -> (ptr, st) export {
+  %one: i64 = const 1
+  %n: i64, $a = call @strlen(%text, $s)
+  %m: i64 = add %n, %n
+  %size: i64 = add %m, %one
+  %p: ptr, $b = call @malloc(%size, $a)
+  %p1: ptr, $c = call @strcpy(%p, %text, $b)
+  %half: ptr = ptradd %p, %n
+  %p2: ptr, $d = call @strcpy(%half, %text, $c)
+  $e = call @free(%text, $d)
+  return %p, $e
+}
+
+func @unused() -> (i64) {
+  %z: i64 = const 0
+  return %z
+}

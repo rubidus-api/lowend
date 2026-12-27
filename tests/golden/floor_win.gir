@@ -1,0 +1,107 @@
+; floor_win.gir - programs that call kernel32.dll by the names of its functions, for tests/rt_test.py: with the C
+; library of Windows and without. HANDLE is an i64 here, BOOL and DWORD are i32.
+gir 1 ptrbits=64
+
+extern @GetStdHandle(i32, st) -> (i64, st)
+extern @ReadFile(i64, ptr, i32, ptr, i64, st) -> (i32, st)
+extern @WriteFile(i64, ptr, i32, ptr, i64, st) -> (i32, st)
+extern @CloseHandle(i64, st) -> (i32, st)
+extern @GetLastError(st) -> (i32, st)
+extern @CreateFileMappingW(i64, i64, i32, i32, i32, i64, st) -> (i64, st)
+extern @MapViewOfFile(i64, i32, i32, i32, i64, st) -> (ptr, st)
+extern @CreateThread(i64, i64, ptr, ptr, i32, ptr, st) -> (i64, st)
+extern @WaitForSingleObject(i64, i32, st) -> (i32, st)
+extern @GetExitCodeThread(i64, ptr, st) -> (i32, st)
+
+; Copies stdin to stdout to its end and gives the count.
+func @cat($s) -> (i64, st) {
+  %zero: i64 = const 0
+  %none: i32 = const 0
+  %size: i32 = const 70000
+  %in: i32 = const -10
+  %out: i32 = const -11
+  %b: ptr, $a = slot $s size=70000 align=16
+  %np: ptr, $b = slot $a size=4 align=4
+  %hin: i64, $c = call @GetStdHandle(%in, $b)
+  %hout: i64, $d = call @GetStdHandle(%out, $c)
+  %n: i64, $end = loop (%total: i64 = %zero, $e = $d) {
+    $f = store %np, %none, $e align=4
+    %ok: i32, $g = call @ReadFile(%hin, %b, %size, %np, %zero, $f)
+    %got: i32, $h = load %np, $g align=4
+    %over: i1 = icmp.eq %got, %none
+    if %over {
+      exit 1, %total, $h
+    } else {
+      yield
+    }
+    %ok_2: i32, $i = call @WriteFile(%hout, %b, %got, %np, %zero, $h)
+    %put: i32, $j = load %np, $i align=4
+    %more: i64 = zext %put
+    %sum: i64 = add %total, %more
+    next %sum, $j
+  }
+  return %n, $end
+}
+
+; Six arguments, of which two go by the stack: 192 KiB of memory with a handle, of which two views show the same
+; bytes at 64 KiB: what one writes, the other reads.
+func @six($s) -> (i64, i64, st) {
+  %zero: i64 = const 0
+  %none: i32 = const 0
+  %file: i64 = const -1
+  %readwrite: i32 = const 4
+  %size: i32 = const 196608
+  %at: i32 = const 65536
+  %len: i64 = const 8192
+  %write: i32 = const 2
+  %read: i32 = const 4
+  %past: i64 = const 65541
+  %five: i64 = const 5
+  %x: i8 = const 102
+  %h: i64, $a = call @CreateFileMappingW(%file, %zero, %readwrite, %none, %size, %zero, $s)
+  %p: ptr, $b = call @MapViewOfFile(%h, %write, %none, %none, %zero, $a)
+  %q: ptr, $c = call @MapViewOfFile(%h, %read, %none, %at, %len, $b)
+  %pp: ptr = ptradd %p, %past
+  %qq: ptr = ptradd %q, %five
+  $d = store %pp, %x, $c align=1
+  %y: i8, $e = load %qq, $d align=1
+  %r: i64 = zext %y
+  %ok: i32, $f = call @CloseHandle(%h, $e)
+  %good: i64 = zext %ok
+  %v: i64 = mul %good, %len
+  return %r, %v, $f
+}
+
+; What a thread runs: adds 1000 to what it is given a pointer to, and ends with what was there.
+func @worker(%p: ptr, $s) -> (i32, st) {
+  %much: i32 = const 1000
+  %v: i32, $a = load %p, $s align=4
+  %w: i32 = add %v, %much
+  $b = store %p, %w, $a align=4
+  return %v, $b
+}
+
+func @thread($s) -> (i32, i32, i32, st) {
+  %zero: i64 = const 0
+  %none: i32 = const 0
+  %ever: i32 = const -1
+  %v: i32 = const 42
+  %cell: ptr, $a = slot $s size=4 align=4
+  %id: ptr, $b = slot $a size=4 align=4
+  %f: ptr = symaddr @worker
+  $c = store %cell, %v, $b align=4
+  %h: i64, $d = call @CreateThread(%zero, %zero, %f, %cell, %none, %id, $c)
+  %w: i32, $e = call @WaitForSingleObject(%h, %ever, $d)
+  %ok: i32, $g = call @GetExitCodeThread(%h, %id, $e)
+  %code: i32, $i = load %id, $g align=4
+  %now: i32, $j = load %cell, $i align=4
+  return %w, %code, %now, $j
+}
+
+; A handle that is none: 0, and the error 6, ERROR_INVALID_HANDLE.
+func @close($s) -> (i32, i32, st) {
+  %bad: i64 = const 0x7ffffff0
+  %r: i32, $a = call @CloseHandle(%bad, $s)
+  %e: i32, $b = call @GetLastError($a)
+  return %r, %e, $b
+}

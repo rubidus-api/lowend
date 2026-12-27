@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>39 이론과 소스의 대응표 — lowend의 수학</title><link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml"><style>@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-italic.woff2") format("woff2");
+  font-weight:400; font-style:italic; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+</style><link rel="stylesheet" href="/kit/v1/doc.css" onerror="this.onerror=null;this.href='../../assets/kit/v1/doc.css'"><style>math[display="block"] { margin: 1.1em 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+@font-face { font-family: "Doc Math"; src: url("../../fonts/math.woff2") format("woff2"); font-display: swap; }
+math { font-family: "Doc Math", "New Computer Modern Math", "STIX Two Math", "Cambria Math", math, serif; font-size: 1.06em; }
+math mtext { font-family: "Doc Serif", "Noto Serif CJK KR", serif; }
+figure.fig img { background: #fff; width: 100%; max-width: 34rem; display: block; margin: 0 auto; border-radius: 6px; padding: .6em; }
+@media (max-width: 600px) { :is(p, .dev-body):has(> math) { overflow-x: auto; overflow-y: hidden; } }
+mtable.right-align mtd,
+mtable mtd.right-align,
+mtable.left-align mtd.right-align,
+mtable.aligned mtd:nth-child(odd) {
+  justify-items: end;
+  text-align: right;
+}
+mtable.cases mtd,
+mtable.left-align mtd,
+mtable mtd.left-align,
+mtable.aligned mtd:nth-child(even),
+math:is(:not([display])) > mtable.multiline-equation mtd {
+  justify-items: start;
+  text-align: left;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.left-flush {
+  padding-left: 0;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.right-flush {
+  padding-right: 0;
+}
+mtable {
+  math-style: inherit;
+}
+mtd {
+  math-depth: auto-add;
+  math-style: compact;
+  math-shift: compact;
+}
+mtable.multiline-equation mtd {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+  padding: 0;
+}
+math > mtable.multiline-equation mtr:not(:last-child) mtd {
+  padding-bottom: 0.5em;
+}
+mfrac {
+  padding-inline: 0;
+  margin-inline: 0.1em;
+}
+mover[accent="true" i] > :first-child {
+  font-feature-settings: "dtls";
+}
+mover.dotted[accent="true" i] > :first-child {
+  font-feature-settings: "dtls" 0;
+}
+munder > :nth-child(2),
+munderover > :nth-child(2) {
+  math-shift: compact
+}
+munder[accentunder="true" i] > :not(:first-child),
+mover[accent="true" i] > :not(:first-child) {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+}
+</style>
+<script>(function(){try{var L=localStorage,o='lowend-read';if(o&&o!=='doc-read'&&L.getItem(o)!==null&&L.getItem('doc-read')===null){var v=JSON.parse(L.getItem(o)||'{}');delete v.width;L.setItem('doc-read',JSON.stringify(v));L.removeItem(o);}var s=JSON.parse(L.getItem('doc-read')||'{}');var r=document.documentElement;if(s.theme&&s.theme!=='auto')r.setAttribute('data-theme',s.theme);if(s.fg)r.style.setProperty('--fg',s.fg);if(s.bg)r.style.setProperty('--bg',s.bg);if(s.link)r.style.setProperty('--link',s.link);if(s.width==='fit')r.setAttribute('data-measure','fit');if(s.layout==='desktop'||s.layout==='mobile')r.setAttribute('data-layout',s.layout);if(s.layout==='desktop'){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=1100');}}catch(e){}})();</script></head>
+<body>
+<a class="skip" href="#content">본문으로 건너뛰기</a>
+<div class="bar"><button class="menu-btn" id="set-open" type="button" aria-expanded="false" aria-controls="here-panel" aria-label="메뉴" title="메뉴">☰</button><a class="home-btn" href="https://rubidus-api.github.io/" aria-label="전체 사이트" title="전체 사이트"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-6h5v6"/></svg></a><a class="back" href="index.html" aria-label="뒤로" title="뒤로">←</a><span class="place"><strong><a href="index.html">lowend의 수학</a></strong><span class="cur"> › 39장</span></span><span class="bar-nav"><a class="nb prev" href="symbols.html">‹ <span class="lbl">이전</span></a><a class="nb toc" href="index.html"><span class="lbl">목차</span></a><a class="nb next" href="reading.html"><span class="lbl">다음</span> ›</a></span></div><div id="here-panel" class="here-panel" hidden></div>
+<main id="content"><div class="wrap">
+<h2>39 이론과 소스의 대응표<span style="white-space: pre-wrap">&#x20;</span></h2><p>이 표는 손으로 적지 않는다. 책을 짓는 도구가 읽는 장부에서 나온다. 여기에 적힌 함수의 내용이 바뀌면 책의 검사가 실패하고, 그 장을 다시 읽어야 통과한다. «-»인 장은 어느 한 함수에 매이지 않는다.</p><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>1</td><td><a href="compiler.html">프로그램의 뜻 · 단계의 합성 · 멈춤 문제와 최적화의 한계</a></td><td><code>src/g_pass.c : g_pass_run</code></td></tr><tr><td>2</td><td><a href="machine.html">메모리와 레지스터 · G-IR과 어셈블리 읽기 · 명령 세기</a></td><td>-</td></tr><tr><td>3</td><td><a href="logic.html">논리 · 모든 것과 어떤 것 · 귀류법 · 귀납법과 되풀이의 불변식</a></td><td><code>tests/gir_tv.py : prove_rules</code></td></tr><tr><td>4</td><td><a href="sets.html">집합과 비트의 줄 · 동치 관계와 순서 · 단사와 비둘기집</a></td><td><code>src/m_live.c : gen_kill</code></td></tr></table></div><p class="float-caption">표 39.1 — 1부 준비</p></figure><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>5</td><td><a href="digits.html">자리 적기의 유일성 · 등비수열의 합 · 묶기 · 밀기 · 글자의 번호 적기</a></td><td><code>src/g_pass_aegraph.c : u128_pow2_k</code><br><code>src/rt/args.gir : @char</code></td></tr><tr><td>6</td><td><a href="modular.html">합동 · 덧셈과 곱셈을 지킴 · 홀수의 역수</a></td><td><code>src/g_run.c : int_bin</code></td></tr><tr><td>7</td><td><a href="twos.html">2의 보수: 뜻 · 부호 뒤집기 · 폭 늘리기 · 비교</a></td><td><code>src/g_pass_aegraph.c : u128_sext</code><br><code>src/g_run.c : int_bin</code><br><code>tests/gir_tv.py : prove_rules</code></td></tr><tr><td>8</td><td><a href="bits.html">비트 연산의 대수 · 가리개 · 올려 맞추기 · 가장 낮은 1</a></td><td><code>src/g_verify.c : pow2</code></td></tr><tr><td>9</td><td><a href="overflow.html">넘침의 조건 · 깃발 · 부호 있는 비교 · 올림 나르기</a></td><td><code>src/g_run.c : int_ovf</code></td></tr><tr><td>10</td><td><a href="wide.html">두 배 폭 곱셈 · 곱해서 나누기 · 필산 나눗셈 · 부호 있는 나눗셈</a></td><td><code>src/l_x64.c : udiv128</code><br><code>src/l_x64.c : mul256</code><br><code>src/g_pass_aegraph.c : u128_mulhi_s</code><br><code>src/g_pass_div.c : udiv</code><br><code>src/g_pass_div.c : sdiv</code><br><code>src/g_pass_div.c : pow2_div</code><br><code>src/g_pass_aegraph.c : is_rem_pow2</code><br><code>tests/gir_tv.py : quot_by_high</code></td></tr><tr><td>10</td><td><a href="wide.html">레인: 올림을 버리는 바퀴 여럿 · 반쪽으로 곱하고 견주기</a></td><td><code>src/l_x64.c : vmul</code><br><code>src/l_x64.c : vgt</code></td></tr></table></div><p class="float-caption">표 39.2 — 2부 기계의 정수</p></figure><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>11</td><td><a href="floats.html">부동소수점 수 · 숨은 비트 · 눈금 · 비트의 순서</a></td><td><code>tests/op_oracle.py : fdecode</code></td></tr><tr><td>12</td><td><a href="rounding.html">반올림 · 오차의 한계 · 스터벤즈 · 끈끈한 비트</a></td><td><code>tests/op_oracle.py : fround</code><br><code>src/l_x64.c : lower_itof</code></td></tr><tr><td>13</td><td><a href="floatlaws.html">깨지는 등식 · 두 0과 NaN · 열네 비교 · 정수로 바꾸는 범위</a></td><td><code>src/l_x64.c : fcvt_checks</code><br><code>src/g_run.c : fcvt</code></td></tr></table></div><p class="float-caption">표 39.3 — 3부 기계의 실수</p></figure><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>14</td><td><a href="graphs.html">닿음 · 강한 덩이 · 나무 · 덮어서 명령 고르기 · 정해진 갈래 잇기 · 블록의 사슬</a></td><td><code>src/l_common.c : reach</code><br><code>src/g_pass_inline.c : break_cycles</code><br><code>src/l_layout.c : place</code><br><code>src/g_pass_short.c : find</code><br><code>src/g_pass_short.c : join</code><br><code>src/g_pass_skip.c : decide</code><br><code>src/g_pass_skip.c : follow</code><br><code>src/g_pass_skip.c : way</code></td></tr><tr><td>15</td><td><a href="order.html">위상 순서 · 깊이 우선과 후위 순서 · 한 번 훑기 · 층</a></td><td><code>src/l_layout.c : loops</code><br><code>src/g_pass_aegraph.c : compute_placement</code></td></tr><tr><td>16</td><td><a href="dominance.html">지배 · 지배 나무 · LCA</a></td><td><code>src/m_verify.c : dominators</code><br><code>src/g_pass_aegraph.c : rgn_lca</code></td></tr><tr><td>17</td><td><a href="ssa.html">한 번만 정하는 이름 · 한 값만 받는 이름 · 영역의 나무 · 되풀이 밖으로 꺼내기</a></td><td><code>src/g_verify.c : walk_region</code><br><code>src/g_pass_aegraph.c : hoist_out_of_loops</code><br><code>src/g_pass_merge.c : g_pass_merge</code><br><code>src/g_pass_merge.c : unasked</code></td></tr><tr><td>18</td><td><a href="tokens.html">상태 토큰의 선형성 · 새 나가지 않는 자리를 이름으로</a></td><td><code>src/g_verify.c : t_region</code><br><code>src/g_verify.c : t_join</code></td></tr></table></div><p class="float-caption">표 39.4 — 4부 프로그램이라는 그래프</p></figure><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>19</td><td><a href="lattice.html">격자 · 높이 · 단조 함수</a></td><td>-</td></tr><tr><td>20</td><td><a href="fixpoint.html">가장 작은/큰 고정점 · 아무 차례로 고치기 · 지배의 식</a></td><td><code>src/l_common.c : compute_pn</code><br><code>src/m_verify.c : dominators</code></td></tr><tr><td>21</td><td><a href="liveness.html">살아 있는 값의 방정식</a></td><td><code>src/m_live.c : liveness</code></td></tr><tr><td>22</td><td><a href="memory.html">메모리라는 함수: 구간의 겹침 · 별칭 · 갈림과 되풀이를 지나는 앎 · 갈래의 약속 · 양끝에서 덮는 복사</a></td><td><code>src/g_pass_mem.c : ld_may_touch</code><br><code>src/g_pass_mem.c : ld_forget</code><br><code>src/g_pass_mem.c : ld_forget_rgn</code><br><code>src/g_pass_mem.c : ld_rgn</code><br><code>src/g_run.c : touch</code><br><code>tests/gir_tv.py : note_access</code><br><code>src/rt/memcpy_x86-64.s : memcpy</code></td></tr><tr><td>23</td><td><a href="checks.html">지배와 이미 통과한 검사, 바퀴 위의 구간과 사실, 지운 것의 근거와 셈</a></td><td><code>src/g_pass_checks.c : walk</code><br><code>src/g_pass_checks.c : comes_back</code><br><code>src/g_pass_checks.c : never</code><br><code>src/g_pass_checks.c : false_by_facts</code><br><code>src/g_pass_aegraph.c : drop_arm</code><br><code>tests/gir_tv.py : check_drops</code></td></tr></table></div><p class="float-caption">표 39.5 — 5부 고정점과 메모리</p></figure><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>24</td><td><a href="unionfind.html">만들어진 동치 관계 · 합치기-찾기</a></td><td><code>src/l_layout.c : place</code></td></tr><tr><td>25</td><td><a href="hashing.html">해시표 · 생일 문제 · 되돌릴 수 있는 섞기</a></td><td><code>src/g_pass_aegraph.c : ae_intern</code><br><code>src/g_pass_aegraph.c : ae_hash</code><br><code>src/g_pass_aegraph.c : fnv_u32</code></td></tr><tr><td>26</td><td><a href="egraph.html">합동 닫힘 · 값 번호 매기기 · e-그래프</a></td><td><code>src/g_pass_aegraph.c : ae_same</code></td></tr><tr><td>27</td><td><a href="rewriting.html">고쳐 쓰기의 끝남 · 합류 · 만들 때 고치기</a></td><td><code>src/g_pass_aegraph.c : ae_fold_or_simplify</code></td></tr></table></div><p class="float-caption">표 39.6 — 6부 같은 것을 알아보기</p></figure><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>28</td><td><a href="coloring.html">구간의 겹침 · 색칠 · 압력 · SSA의 색칠</a></td><td><code>src/m_scan.c : held</code><br><code>src/m_scan.c : fits</code></td></tr><tr><td>29</td><td><a href="scan.html">선형 스캔의 최적성 · 무게 · 귀띔</a></td><td><code>src/m_scan.c : assign</code><br><code>src/m_scan.c : policy_spill_weight</code><br><code>src/m_scan.c : policy_pick_reg</code></td></tr><tr><td>30</td><td><a href="parallel.html">동시에 옮기기 · 순열과 맞바꾸기의 수</a></td><td><code>src/m_moves.c : moves</code></td></tr><tr><td>31</td><td><a href="abi.html">부름 규약의 갈래 격자 · 스택의 맞춤 · 자리 번호만 보는 규약 · 거꾸로 짚기 · 시스템 호출</a></td><td><code>src/l_x64.c : sysv_merge</code><br><code>src/l_x64.c : classify_struct</code><br><code>src/l_x64.c : take</code><br><code>src/l_x64.c : classify</code><br><code>src/l_x64_frame.c : win_prologue</code><br><code>src/rt/floor_x86-64.s : __lw_syscall</code></td></tr></table></div><p class="float-caption">표 39.7 — 7부 레지스터 나누기</p></figure><figure class="tbl"><div class="tblwrap"><table><tr><th>장</th><th>이론</th><th>소스의 파일 : 함수</th></tr><tr><td>32</td><td><a href="sat.html">만족 가능성 · 새 이름 붙이기 · 외길과 갈림</a></td><td>-</td></tr><tr><td>33</td><td><a href="smt.html">비트의 회로 · 배열과 모르는 함수의 이론</a></td><td>-</td></tr><tr><td>34</td><td><a href="validation.html">번역 검증 · 한 바퀴의 귀납 · 관계 거르기 · 자리의 집합 · 셋의 규칙 · 변이</a></td><td><code>src/m_check.c : m_check</code><br><code>tests/gir_tv.py : relate_loops</code></td></tr><tr><td>35</td><td><a href="measure.html">기하평균 · 가장 작은 값 · 코드의 위치 · 암달의 법칙</a></td><td>-</td></tr></table></div><p class="float-caption">표 39.8 — 8부 옳음의 증명과 9부 재기</p></figure>
+<div class="nav"><a href="symbols.html">← 이전</a><span class="sp"></span><a href="index.html">목차로</a><span class="sp"></span><a href="reading.html">다음 →</a></div>
+</div></main>
+<script type="application/json" id="doc-data">{"lang": "ko", "other": "../..//book/", "ver": "v0.1.0", "toc_full": "toc.html", "pdf": "../../../lowend-math-ko.pdf", "repo": "https://github.com/rubidus-api/lowend", "home": "https://rubidus-api.github.io/", "repos": "https://github.com/rubidus-api", "t_repo": "lowend의 GitHub 저장소", "t_home": "rubidus-api.github.io - 공개된 모든 프로젝트", "t_repos": "github.com/rubidus-api - 모든 저장소", "links": [], "colors": true, "search_none": "찾은 것이 없다"}</script><script src="/kit/v1/doc.js" onerror="var s=document.createElement('script');s.src='../../assets/kit/v1/doc.js';document.body.appendChild(s)"></script></body></html>

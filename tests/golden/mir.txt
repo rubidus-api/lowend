@@ -1,0 +1,130 @@
+func @ret
+b0:
+  ret
+
+func @add
+b0:
+  args def v0:i64 @r0, def v1:i64 @r1
+  add.64 def v2:i64 ^1, use v0 reg, use v1 any
+  ret use v2 @r0
+
+func @diamond
+b0:
+  args def v0:i64 @r0
+  cmp.64 use v0 reg, $10, def v1:flags
+  br.lt b1, use v1
+  jmp b2
+b1: cold
+  mov.64 def v3:i64 any, $1
+  jmp b3(v3)
+b2:
+  jmp b3(v0)
+b3(v2:i64):
+  mov.64 def %r0, use v2 any
+  ret
+
+func @loop
+b0:
+  args def v0:i64 @r0
+  mov.64 def v1:i64 any, $0
+  jmp b1(v1)
+b1(v2:i64):
+  cmp.64 use v2 reg, use v0 any, def v3:flags
+  br.lt b2, use v3
+  jmp b3
+b2:
+  add.64 def v4:i64 ^1, use v2 reg, $1
+  jmp b1(v4)
+b3:
+  mov.64 def %r0, use v2 any
+  ret
+
+func @mem
+  slot s0 size=16 align=8
+  slot s1 args_in size=16 align=8
+  slot s2 args_out size=8 align=8
+b0:
+  args def v0:i64 @r0, def v1:i64 @r1
+  ld.64 def v2:i64 reg, [v0 + v1*8 + 16]
+  st.64 [s0 + 8], use v2 reg
+  ld.32 def v3:i32 reg, [@table - 4]
+  lea.64 def v4:i64 reg, [s0 + 8]
+  mov.64 def %r0, use v4 any
+  ret
+
+func @call
+b0:
+  args def v0:i64 @r0
+  mov.64 def v2:i64 any, use v0 reg
+  call @g, use v0 @r0, use v2 @r1, def v1:i64 @r0
+  add.64 def v3:i64 ^1, use v1 reg, use v2 stack
+  mov.64 def %r0, use v3 any
+  ret
+
+func @shift
+b0:
+  args def v0:i32 @r0, def v1:i32 @r2
+  shl.32 def v2:i32 ^1, use v0 reg, use v1 @r1
+  mov.32 def %r0, use v2 any
+  ret
+
+func @fsum
+b0:
+  args def v0:f64 @f0, def v1:f64 @f1
+  fadd.64 def v2:f64 reg, use v0 reg, use v1 reg
+  fadd.64 def %f0, use v2 reg, use v2 reg
+  ret
+
+func @flags
+b0:
+  args def v0:i64 @r0
+  cmp.64 use v0 reg, $0, def v1:flags
+  set.8.eq def v2:i8 reg, use v1
+  mov.64 def v3:i64 any, use v0 reg
+  br.ne b1, use v1
+  jmp b2
+b1:
+  mov.64 def %r0, use v3 any
+  ret
+b2:
+  mov.64 def %r0, $0
+  ret
+
+func @join
+b0:
+  args def v0:i64 @r0, def v1:i64 @r1
+  cmp.64 use v0 reg, use v1 any, def v2:flags
+  br.lt b1, use v2
+  jmp b2
+b1:
+  jmp b3(v0, v1)
+b2:
+  jmp b3(v1, v0)
+b3(v3:i64, v4:i64):
+  add.64 def v5:i64 ^1, use v3 reg, use v4 any
+  mov.64 def %r0, use v5 any
+  ret
+
+func @when
+b0:
+  args def v0:i64 @r0, def v1:i64 @r1
+  sub3.64 def.early v2:i64 reg, use v0 reg, use.late v1 reg
+  mov.64 def %r0, use v2 any
+  ret
+
+func @allocated
+b0:
+  add.64 def %r0, use %r0, use %r1
+  cmp.64 use %r0, $0, def v0:flags
+  br.lt b1, use v0
+  jmp b2
+b1:
+  st.64 [%sp + 8], use %r0
+  jmp b2
+b2:
+  cfi.def_cfa $4, $8
+  cfi.def_cfa_offset $16
+  cfi.def_cfa_register $3
+  cfi.offset $3, $-16
+  cfi.remember_state
+  ret

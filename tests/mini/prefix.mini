@@ -1,0 +1,19 @@
+# prefix sums answer a range sum
+fn main(lo, hi) {
+  var a[100];
+  var p[101];
+  var k = 0;
+  while k < 100 {
+    a[k] = k * k % 17;
+    p[k + 1] = p[k] + a[k];
+    k = k + 1;
+  }
+  return p[hi] - p[lo];
+}
+
+#> 0 0 => 0
+#> 0 100 => 811
+#> 10 20 => 60
+#> 99 100 => 9
+#> 50 3 => -402
+#> 0 101 => exit 9: trap 1: index out of range at prefix.mini:11

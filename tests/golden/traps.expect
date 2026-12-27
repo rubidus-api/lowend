@@ -1,0 +1,12 @@
+# tests/golden/traps.gir: @traps run with two arguments; the exit value and the text, written
+# here by hand, that `lowend run` gives (tests/cli_test.sh) and that the record handed to the
+# trap routine carries (tests/lower_test.c). Fields are separated by tabs.
+1 5	17	trap 7: seven at t.low:10
+3 5	17	trap 7: seven at t.low:11
+4 5	18	trap 8: eight at t.low:11
+5 5	17	trap 7: seven at u.low:10
+6 5	17	trap 7: seven
+8 5	17	trap 7: seven at t.low:10
+0 5	3	'div.s' trapped (no trap code) at t.low:20
+-1 -9223372036854775808	3	'div.s' trapped (no trap code) at t.low:20
+9 5	3	'div.u' trapped (no trap code) at t.low:20

@@ -1,0 +1,42 @@
+# 4 x 4 matrices in flat arrays
+fn mul(a[], b[], c[]) {
+  var i = 0;
+  while i < 4 {
+    var j = 0;
+    while j < 4 {
+      var s = 0;
+      var k = 0;
+      while k < 4 {
+        s = s + a[i * 4 + k] * b[k * 4 + j];
+        k = k + 1;
+      }
+      c[i * 4 + j] = s;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+fn main(s) {
+  var a[16];
+  var b[16];
+  var c[16];
+  var i = 0;
+  while i < 16 {
+    a[i] = (i + s) % 9 - 4;
+    b[i] = (i / 4 + 2 * (i % 4) * s) % 5;
+    i = i + 1;
+  }
+  mul(a, b, c);
+  var r = 0;
+  i = 0;
+  while i < 16 {
+    r = r + c[i] * (i / 4 + 1) * (i % 4 + 3);
+    i = i + 1;
+  }
+  return r;
+}
+
+#> 0 => 36
+#> 1 => 523
+#> 2 => 934
+#> 7 => -328

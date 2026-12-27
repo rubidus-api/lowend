@@ -1,0 +1,22 @@
+# bare blocks, empty bodies and an empty else
+fn main(n) {
+  var r = 0;
+  {
+    var k = n;
+    while k > 0 {
+      k = k - 1;
+      r = r + 1;
+    }
+  }
+  if r > 100 {
+  } else {
+  }
+  while 0 {
+  }
+  return r;
+}
+
+#> -3 => 0
+#> 0 => 0
+#> 1 => 1
+#> 77 => 77

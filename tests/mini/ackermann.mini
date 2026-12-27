@@ -1,0 +1,19 @@
+# deep, uneven recursion
+fn ack(m, n) {
+  if m == 0 {
+    return n + 1;
+  }
+  if n == 0 {
+    return ack(m - 1, 1);
+  }
+  return ack(m - 1, ack(m, n - 1));
+}
+fn main(m, n) {
+  return ack(m, n);
+}
+
+#> 0 0 => 1
+#> 1 2 => 4
+#> 2 3 => 9
+#> 3 3 => 61
+#> 3 5 => 253

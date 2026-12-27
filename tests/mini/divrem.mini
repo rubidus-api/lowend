@@ -1,0 +1,12 @@
+# / and % round toward zero; the remainder takes the dividend's sign
+fn main(a, b) {
+  return a / b * 1000 + a % b;
+}
+
+#> 7 2 => 3001
+#> -7 2 => -3001
+#> 7 -2 => -2999
+#> -7 -2 => 2999
+#> 100 7 => 14002
+#> 5 0 => exit 3: 'div.s' trapped (no trap code) at divrem.mini:3
+#> -9223372036854775808 -1 => exit 3: 'div.s' trapped (no trap code) at divrem.mini:3

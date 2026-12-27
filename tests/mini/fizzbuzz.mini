@@ -1,0 +1,22 @@
+# else-if chains
+fn main(n) {
+  var r = 0;
+  var k = 1;
+  while k <= n {
+    if k % 15 == 0 {
+      r = r + 1000;
+    } else if k % 5 == 0 {
+      r = r + 100;
+    } else if k % 3 == 0 {
+      r = r + 10;
+    } else {
+      r = r + 1;
+    }
+    k = k + 1;
+  }
+  return r;
+}
+
+#> 0 => 0
+#> 15 => 1248
+#> 100 => 7723

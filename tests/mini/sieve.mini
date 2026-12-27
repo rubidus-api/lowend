@@ -1,0 +1,25 @@
+# an array of 10000 marks
+fn main(n) {
+  var s[10000];
+  var c = 0;
+  var i = 2;
+  while i < n {
+    if s[i] == 0 {
+      c = c + 1;
+      var j = i * i;
+      while j < n {
+        s[j] = 1;
+        j = j + i;
+      }
+    }
+    i = i + 1;
+  }
+  return c;
+}
+
+#> 2 => 0
+#> 10 => 4
+#> 100 => 25
+#> 1000 => 168
+#> 10000 => 1229
+#> 10001 => exit 9: trap 1: index out of range at sieve.mini:11

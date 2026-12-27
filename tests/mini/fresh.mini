@@ -1,0 +1,19 @@
+# a variable declared in a loop starts again at its value each round
+fn main(n) {
+  var total = 0;
+  var i = 0;
+  while i < n {
+    var c;
+    var d = 5;
+    c = c + i;
+    d = d + c;
+    total = total + c * 100 + d;
+    i = i + 1;
+  }
+  return total;
+}
+
+#> 0 => 0
+#> 1 => 5
+#> 4 => 626
+#> 30 => 44085

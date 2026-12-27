@@ -1,0 +1,18 @@
+# continue skips the rest of the round
+fn main(n) {
+  var i = 0;
+  var s = 0;
+  while i < n {
+    i = i + 1;
+    if i % 3 == 0 {
+      continue;
+    }
+    s = s + i;
+  }
+  return s;
+}
+
+#> 0 => 0
+#> 3 => 3
+#> 10 => 37
+#> 1000 => 0x0000000000051763

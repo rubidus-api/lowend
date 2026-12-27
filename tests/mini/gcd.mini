@@ -1,0 +1,17 @@
+# Euclid, recursive
+fn gcd(a, b) {
+  if b == 0 {
+    return a;
+  }
+  return gcd(b, a % b);
+}
+fn main(a, b) {
+  return gcd(a, b);
+}
+
+#> 12 18 => 6
+#> 17 5 => 1
+#> 1071 462 => 21
+#> 0 9 => 9
+#> 9 0 => 9
+#> 832040 514229 => 1

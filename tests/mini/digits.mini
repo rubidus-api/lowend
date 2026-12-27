@@ -1,0 +1,18 @@
+# digit sum and the reversed number; negative numbers keep their sign
+fn main(n) {
+  var s = 0;
+  var r = 0;
+  while n != 0 {
+    var d = n % 10;
+    s = s + d;
+    r = r * 10 + d;
+    n = n / 10;
+  }
+  return s * 1000000000000 + r;
+}
+
+#> 0 => 0
+#> 7 => 0x0000065dd0837007
+#> 1234 => 0x000009184e72b0e1
+#> -1234 => 0xfffff6e7b18d4f1f
+#> 9876543210 => 0x000028ed685f9d15

@@ -1,0 +1,12 @@
+gir 1 ptrbits=64
+
+func @div(%0: i64, %1: i64, $2) -> (i64, st) {
+  %3: i64, $4 = div.s %0, %1, $2
+  return %3, $4
+}
+
+struct @Over { 0: i64 } size=32 align=32
+
+func @over(%0: ptr byval @Over) -> () export {
+  return
+}

@@ -1,0 +1,21 @@
+# nested loops
+fn main(n) {
+  var c = 0;
+  var i = 0;
+  while i < n {
+    var j = i + 1;
+    while j < n {
+      if i * j % 7 == 1 {
+        c = c + 1;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return c;
+}
+
+#> 0 => 0
+#> 5 => 1
+#> 20 => 22
+#> 100 => 588

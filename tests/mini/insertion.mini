@@ -1,0 +1,49 @@
+# insertion sort through a function, then a binary search
+fn sort(a[], n) {
+  var i = 1;
+  while i < n {
+    var x = a[i];
+    var j = i - 1;
+    while j >= 0 && a[j] > x {
+      a[j + 1] = a[j];
+      j = j - 1;
+    }
+    a[j + 1] = x;
+    i = i + 1;
+  }
+}
+fn lower(a[], key) {
+  var lo = 0;
+  var hi = len(a);
+  while lo < hi {
+    var mid = (lo + hi) / 2;
+    if a[mid] < key {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+fn main(seed, key) {
+  var a[64];
+  var i = 0;
+  while i < 64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    a[i] = seed % 100;
+    i = i + 1;
+  }
+  sort(a, 64);
+  var at = lower(a, key);
+  var found = 0;
+  if at < 64 {
+    found = a[at] == key;
+  }
+  return at * 1000 + found;
+}
+
+#> 1 50 => 28000
+#> 99 0 => 1
+#> 99 99 => 63001
+#> 31337 200 => 64000
+#> 5 13 => 8000
