@@ -35,6 +35,10 @@ x86-64 Windows takes everything x86-64 Linux does but these, each refused with t
 - a tail call that passes more on the stack than its function was given, which comes sooner there: four values go in
   registers, not six integers and eight floats.
 
+With `--no-places`, `opt`, `asm` and `build` forget the file, line and function names in the text: a trap then gives its reason
+only and a debugger shows no lines. Every place costs about 14 bytes of code and 16 of data, and each name is stored once; no
+instruction that runs when nothing traps is different.
+
 A function has unwind information, so debuggers and exceptions of other languages can pass through its frame. Code for
 Windows runs well under wine and has run on Windows 11.
 
@@ -46,15 +50,21 @@ written. Both levels give the same answers and the same traps.
 | `--no-pass NAME` | turns off |
 |---|---|
 | `merge` | leaving out loop parameters and results that are always one value, or that nothing asks for |
-| `aegraph` | simplifying and sharing values without effects |
+| `aegraph` | simplifying and sharing values without effects; overflow told only where it is asked for, and once |
 | `mem` | turning stack slots into values, and removing needless copies and stores |
 | `loads` | reusing a value that memory is known to hold, also when each way out of a block has read or written it |
-| `checks` | leaving out checks that cannot fire |
+| `checks` | leaving out checks that cannot fire: seen before, or by the facts |
+| `order` | leaving out checks the order of values decides: `v < n` and `n <= len`, so `v < len`; and dividing for a remainder where `x <= n`: `(i + 1) % n` with `i < n` takes a comparison |
 | `divc` | dividing by a constant without a division |
+| `sets` | asking at once what one value is held against several constants for: `c == ' ' \|\| c == '\n' \|\| c == '\t'`, `'0' <= c && c <= '9'` |
+| `apart` | asking each part of a check by itself: `trapif a or b` as two checks, so each can go or be compared and jumped on |
 | `skip` | going past an `if` whose answer is known on the way there, as in a chain of `==` or a constant asked about at once |
 | `short` | going straight on when one `if` has already decided the next, as in `a || b` |
-| `inline` | copying functions into their callers: small ones, and larger ones called from one place |
+| `inline` | copying functions into their callers: small ones, and larger ones called from one place; and a small function that calls itself two or three times into itself |
 | `fill` | writing one byte over and over with `memset` instead of a loop; a module that defines `memset` itself keeps its loops |
+| `count` | adding a comparison's 0 or 1 instead of branching round `x + 1`, and `select` instead of branching between two values made before, in innermost loops |
+| `strength` | carrying `n * i` round an innermost loop as a sum, `i` its counter |
+| `lanes` | rows of integers in an innermost loop done 16 bytes at a time ahead of it, or by `memcpy`, where they lie apart |
 | `late` | making a sum only where a way out asks for it |
 | `facts` | dropping the facts once they have been used |
 | `isel` | choosing instructions that do several things at once (`asm`, `build`) |

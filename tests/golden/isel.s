@@ -21,7 +21,7 @@ index:
 	ret
 	.cfi_restore_state
 .L0_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -128,7 +128,7 @@ sum:
 	ret
 	.cfi_restore_state
 .L4_2:
-	leaq .Llw_trap.1(%rip), %rdi
+	leaq .Llw_trap.3(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -147,13 +147,10 @@ both:
 	movq %rsp, %rbp
 	.cfi_def_cfa_register %rbp
 	testq %rdi, %rdi
-	sete %al
-	movzbl %al, %eax
-	movq %rax, %rcx
-	testl %eax, %eax
-	cmovneq %rsi, %rdi
-	movq %rcx, %rax
-	addq %rdi, %rax
+	movq %rdi, %rax
+	cmoveq %rsi, %rax
+	cmpq $1, %rdi
+	adcq $0, %rax
 	.cfi_remember_state
 	movq %rbp, %rsp
 	popq %rbp
@@ -206,12 +203,10 @@ divk:
 	idivl %ecx
 	movq %rax, %r8
 	movl $-1, %r9d
-	movl $-2147483648, %ecx
-	movq %rdi, %rax
-	xorl %ecx, %eax
-	movl $-1, %edx
-	movq %r9, %rcx
-	xorl %edx, %ecx
+	movl $-2147483648, %eax
+	xorl %edi, %eax
+	movl $-1, %ecx
+	xorl %r9d, %ecx
 	orl %ecx, %eax
 	je .L7_2
 .L7_1:
@@ -237,11 +232,11 @@ divk:
 	ret
 	.cfi_restore_state
 .L7_2:
-	leaq .Llw_trap.2(%rip), %rdi
+	leaq .Llw_trap.5(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 .L7_4:
-	leaq .Llw_trap.3(%rip), %rdi
+	leaq .Llw_trap.7(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -260,12 +255,10 @@ divm:
 	movq %rsp, %rbp
 	.cfi_def_cfa_register %rbp
 	movl $-1, %r8d
-	movl $-2147483648, %ecx
-	movq %rdi, %rax
-	xorl %ecx, %eax
-	movl $-1, %edx
-	movq %r8, %rcx
-	xorl %edx, %ecx
+	movl $-2147483648, %eax
+	xorl %edi, %eax
+	movl $-1, %ecx
+	xorl %r8d, %ecx
 	orl %ecx, %eax
 	je .L8_2
 .L8_1:
@@ -286,7 +279,7 @@ divm:
 	ret
 	.cfi_restore_state
 .L8_2:
-	leaq .Llw_trap.4(%rip), %rdi
+	leaq .Llw_trap.9(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -367,18 +360,16 @@ divw:
 	movq %rcx, %rsi
 	movq %rax, %rdx
 .L9_6:
-	movq $-1, %rsi
-	movabsq $-9223372036854775808, %rcx
-	movq %r10, %rax
-	xorq %rcx, %rax
-	movq %rbx, %rcx
-	orq %rax, %rcx
-	movq %r15, %rax
-	xorq %rsi, %rax
 	movq $-1, %rdx
+	movabsq $-9223372036854775808, %rax
+	xorq %r10, %rax
+	orq %rbx, %rax
+	movq %r15, %rcx
+	xorq %rdx, %rcx
+	movq $-1, %rsi
 	xorq %rsi, %rdx
-	orq %rax, %rdx
-	orq %rdx, %rcx
+	orq %rcx, %rdx
+	orq %rdx, %rax
 	je .L9_8
 .L9_7:
 	movq %r10, %rax
@@ -465,7 +456,7 @@ divw:
 	ret
 	.cfi_restore_state
 .L9_8:
-	leaq .Llw_trap.4(%rip), %rdi
+	leaq .Llw_trap.9(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -485,8 +476,7 @@ fcond64:
 	.cfi_def_cfa_register %rbp
 	movq $0, %rax
 	addq $0, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomisd %xmm1, %xmm0
 	sete %cl
 	movzbl %cl, %ecx
@@ -502,13 +492,11 @@ fcond64:
 .L10_2:
 .L10_3:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	cmovneq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	ja .L10_4
 	jmp .L10_5
@@ -518,13 +506,11 @@ fcond64:
 .L10_5:
 .L10_6:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	cmovaeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	ja .L10_7
 	jmp .L10_8
@@ -534,13 +520,11 @@ fcond64:
 .L10_8:
 .L10_9:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	cmovaeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	jnp .L10_10
 	jmp .L10_11
@@ -550,13 +534,11 @@ fcond64:
 .L10_11:
 .L10_12:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	cmoveq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomisd %xmm1, %xmm0
 	setne %cl
 	movzbl %cl, %ecx
@@ -572,13 +554,11 @@ fcond64:
 .L10_14:
 .L10_15:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	cmovbq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	jbe .L10_16
 	jmp .L10_17
@@ -588,13 +568,11 @@ fcond64:
 .L10_17:
 .L10_18:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	cmovbq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	jbe .L10_19
 	jmp .L10_20
@@ -604,13 +582,11 @@ fcond64:
 .L10_20:
 .L10_21:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	cmovpq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomisd %xmm0, %xmm1
 	sete %cl
 	movzbl %cl, %ecx
@@ -620,8 +596,7 @@ fcond64:
 	testl %ecx, %ecx
 	cmovneq %rdx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	jne .L10_22
 	jmp .L10_23
@@ -631,13 +606,11 @@ fcond64:
 .L10_23:
 .L10_24:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	cmovaq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	jae .L10_25
 	jmp .L10_26
@@ -647,13 +620,11 @@ fcond64:
 .L10_26:
 .L10_27:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	cmovaq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	jae .L10_28
 	jmp .L10_29
@@ -663,13 +634,11 @@ fcond64:
 .L10_29:
 .L10_30:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	cmovnpq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	je .L10_31
 	jmp .L10_32
@@ -679,8 +648,7 @@ fcond64:
 .L10_32:
 .L10_33:
 	addq %rax, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomisd %xmm0, %xmm1
 	setne %cl
 	movzbl %cl, %ecx
@@ -690,8 +658,7 @@ fcond64:
 	testl %ecx, %ecx
 	cmovneq %rdx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	jb .L10_34
 	jmp .L10_35
@@ -701,13 +668,11 @@ fcond64:
 .L10_35:
 .L10_36:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	cmovbeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	jb .L10_37
 	jmp .L10_38
@@ -717,13 +682,11 @@ fcond64:
 .L10_38:
 .L10_39:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm1, %xmm0
 	cmovbeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomisd %xmm0, %xmm1
 	jp .L10_40
 	jmp .L10_41
@@ -755,8 +718,7 @@ fcond32:
 	.cfi_def_cfa_register %rbp
 	movq $0, %rax
 	addq $0, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomiss %xmm1, %xmm0
 	sete %cl
 	movzbl %cl, %ecx
@@ -772,13 +734,11 @@ fcond32:
 .L11_2:
 .L11_3:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	cmovneq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	ja .L11_4
 	jmp .L11_5
@@ -788,13 +748,11 @@ fcond32:
 .L11_5:
 .L11_6:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	cmovaeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	ja .L11_7
 	jmp .L11_8
@@ -804,13 +762,11 @@ fcond32:
 .L11_8:
 .L11_9:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	cmovaeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	jnp .L11_10
 	jmp .L11_11
@@ -820,13 +776,11 @@ fcond32:
 .L11_11:
 .L11_12:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	cmoveq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomiss %xmm1, %xmm0
 	setne %cl
 	movzbl %cl, %ecx
@@ -842,13 +796,11 @@ fcond32:
 .L11_14:
 .L11_15:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	cmovbq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	jbe .L11_16
 	jmp .L11_17
@@ -858,13 +810,11 @@ fcond32:
 .L11_17:
 .L11_18:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	cmovbq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	jbe .L11_19
 	jmp .L11_20
@@ -874,13 +824,11 @@ fcond32:
 .L11_20:
 .L11_21:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	cmovpq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomiss %xmm0, %xmm1
 	sete %cl
 	movzbl %cl, %ecx
@@ -890,8 +838,7 @@ fcond32:
 	testl %ecx, %ecx
 	cmovneq %rdx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	jne .L11_22
 	jmp .L11_23
@@ -901,13 +848,11 @@ fcond32:
 .L11_23:
 .L11_24:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	cmovaq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	jae .L11_25
 	jmp .L11_26
@@ -917,13 +862,11 @@ fcond32:
 .L11_26:
 .L11_27:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	cmovaq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	jae .L11_28
 	jmp .L11_29
@@ -933,13 +876,11 @@ fcond32:
 .L11_29:
 .L11_30:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	cmovnpq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	je .L11_31
 	jmp .L11_32
@@ -949,8 +890,7 @@ fcond32:
 .L11_32:
 .L11_33:
 	addq %rax, %rax
-	movq %rax, %rdx
-	addq $1, %rdx
+	leaq 1(%rax), %rdx
 	ucomiss %xmm0, %xmm1
 	setne %cl
 	movzbl %cl, %ecx
@@ -960,8 +900,7 @@ fcond32:
 	testl %ecx, %ecx
 	cmovneq %rdx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	jb .L11_34
 	jmp .L11_35
@@ -971,13 +910,11 @@ fcond32:
 .L11_35:
 .L11_36:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	cmovbeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	jb .L11_37
 	jmp .L11_38
@@ -987,13 +924,11 @@ fcond32:
 .L11_38:
 .L11_39:
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm1, %xmm0
 	cmovbeq %rcx, %rax
 	addq %rax, %rax
-	movq %rax, %rcx
-	addq $1, %rcx
+	leaq 1(%rax), %rcx
 	ucomiss %xmm0, %xmm1
 	jp .L11_40
 	jmp .L11_41
@@ -1039,7 +974,7 @@ ftrap_oeq:
 	ret
 	.cfi_restore_state
 .L12_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1067,7 +1002,7 @@ ftrap_one:
 	ret
 	.cfi_restore_state
 .L13_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1095,7 +1030,7 @@ ftrap_olt:
 	ret
 	.cfi_restore_state
 .L14_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1123,7 +1058,7 @@ ftrap_ole:
 	ret
 	.cfi_restore_state
 .L15_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1151,7 +1086,7 @@ ftrap_ogt:
 	ret
 	.cfi_restore_state
 .L16_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1179,7 +1114,7 @@ ftrap_oge:
 	ret
 	.cfi_restore_state
 .L17_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1207,7 +1142,7 @@ ftrap_ord:
 	ret
 	.cfi_restore_state
 .L18_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1235,7 +1170,7 @@ ftrap_ueq:
 	ret
 	.cfi_restore_state
 .L19_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1269,7 +1204,7 @@ ftrap_une:
 	ret
 	.cfi_restore_state
 .L20_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1297,7 +1232,7 @@ ftrap_ult:
 	ret
 	.cfi_restore_state
 .L21_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1325,7 +1260,7 @@ ftrap_ule:
 	ret
 	.cfi_restore_state
 .L22_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1353,7 +1288,7 @@ ftrap_ugt:
 	ret
 	.cfi_restore_state
 .L23_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1381,7 +1316,7 @@ ftrap_uge:
 	ret
 	.cfi_restore_state
 .L24_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1409,7 +1344,7 @@ ftrap_uno:
 	ret
 	.cfi_restore_state
 .L25_2:
-	leaq .Llw_trap.0(%rip), %rdi
+	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
 	.cfi_endproc
@@ -1503,8 +1438,7 @@ twice:
 	jl .L28_1
 	jmp .L28_2
 .L28_1:
-	movq %rdi, %rax
-	addq $1, %rax
+	leaq 1(%rdi), %rax
 	jmp .L28_3
 .L28_2:
 	movq %rsi, %rax
@@ -1550,37 +1484,395 @@ tst_high:
 	.cfi_endproc
 	.size tst_high, .-tst_high
 
+	.text
+	.p2align 4, 0xcc
+	.globl bit_eq
+	.type bit_eq,@function
+bit_eq:
+	.cfi_startproc
+.L30_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	xorq %rsi, %rdi
+	cmpq $1, %rdi
+	movq %rdx, %rax
+	adcq $0, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_eq, .-bit_eq
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_ne0
+	.type bit_ne0,@function
+bit_ne0:
+	.cfi_startproc
+.L31_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpl $1, %edi
+	movq %rdx, %rax
+	sbbq $-1, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_ne0, .-bit_ne0
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_eqk
+	.type bit_eqk,@function
+bit_eqk:
+	.cfi_startproc
+.L32_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	xorl $200, %edi
+	cmpl $1, %edi
+	movq %rdx, %rax
+	sbbl $0, %eax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_eqk, .-bit_eqk
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_nek
+	.type bit_nek,@function
+bit_nek:
+	.cfi_startproc
+.L33_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	xorl $9, %edi
+	cmpl $1, %edi
+	movq %rdx, %rax
+	adcq $-1, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_nek, .-bit_nek
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_ult
+	.type bit_ult,@function
+bit_ult:
+	.cfi_startproc
+.L34_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpq %rsi, %rdi
+	movq %rdx, %rax
+	adcl $0, %eax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_ult, .-bit_ult
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_uge
+	.type bit_uge,@function
+bit_uge:
+	.cfi_startproc
+.L35_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpl $7, %edi
+	movq %rdx, %rax
+	sbbq $-1, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_uge, .-bit_uge
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_ugt
+	.type bit_ugt,@function
+bit_ugt:
+	.cfi_startproc
+.L36_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpq %rdi, %rsi
+	movq %rdx, %rax
+	sbbq $0, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_ugt, .-bit_ugt
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_ugtk
+	.type bit_ugtk,@function
+bit_ugtk:
+	.cfi_startproc
+.L37_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpl $256, %edi
+	movq %rdx, %rax
+	sbbq $-1, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_ugtk, .-bit_ugtk
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_ulek
+	.type bit_ulek,@function
+bit_ulek:
+	.cfi_startproc
+.L38_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpl $2147483647, %edi
+	movq %rdx, %rax
+	sbbq $0, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_ulek, .-bit_ulek
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_ugtm
+	.type bit_ugtm,@function
+bit_ugtm:
+	.cfi_startproc
+.L39_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpl $2147483647, %edi
+	seta %al
+	movzbl %al, %eax
+	addq %rax, %rdx
+	movq %rdx, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_ugtm, .-bit_ugtm
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_slt
+	.type bit_slt,@function
+bit_slt:
+	.cfi_startproc
+.L40_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpq %rsi, %rdi
+	setl %al
+	movzbl %al, %eax
+	addq %rax, %rdx
+	movq %rdx, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_slt, .-bit_slt
+
+	.text
+	.p2align 4, 0xcc
+	.globl two
+	.type two,@function
+two:
+	.cfi_startproc
+.L41_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	leaq (%rdi,%rsi,1), %rax
+	imulq %rdi, %rax
+	leaq -40(%rsi), %rcx
+	xorq %rax, %rcx
+	andq %rsi, %rcx
+	leal -5(%rdx), %eax
+	imull %edx, %eax
+	addq %rax, %rcx
+	movq %rcx, %rax
+	addq %rsi, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size two, .-two
+
+	.text
+	.p2align 4, 0xcc
+	.globl bit_ugtl
+	.type bit_ugtl,@function
+bit_ugtl:
+	.cfi_startproc
+.L42_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpq $2147483647, %rdi
+	seta %al
+	movzbl %al, %eax
+	addq %rax, %rdx
+	movq %rdx, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size bit_ugtl, .-bit_ugtl
+
 	.section .rodata
 	.p2align 2
-.Llw_trap.0:
+.Llw_why.0:
 	.byte 0x01, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x74, 0x72, 0x61, 0x70
 	.byte 0x20, 0x31, 0x3a, 0x20, 0x6f, 0x75, 0x74, 0x20, 0x6f, 0x66, 0x20, 0x72, 0x61, 0x6e, 0x67, 0x65
 
 	.section .rodata
 	.p2align 2
 .Llw_trap.1:
+	.long .Llw_why.0 - .Llw_trap.1
+	.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+
+	.section .rodata
+	.p2align 2
+.Llw_why.2:
 	.byte 0x02, 0x00, 0x00, 0x00, 0x65, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x74, 0x72, 0x61, 0x70
 	.byte 0x20, 0x32, 0x3a, 0x20, 0x6f, 0x76, 0x65, 0x72, 0x66, 0x6c, 0x6f, 0x77
 
 	.section .rodata
 	.p2align 2
-.Llw_trap.2:
+.Llw_trap.3:
+	.long .Llw_why.2 - .Llw_trap.3
+	.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+
+	.section .rodata
+	.p2align 2
+.Llw_why.4:
 	.byte 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x27, 0x72, 0x65, 0x6d
 	.byte 0x2e, 0x73, 0x27, 0x20, 0x74, 0x72, 0x61, 0x70, 0x70, 0x65, 0x64, 0x20, 0x28, 0x6e, 0x6f, 0x20
 	.byte 0x74, 0x72, 0x61, 0x70, 0x20, 0x63, 0x6f, 0x64, 0x65, 0x29
 
 	.section .rodata
 	.p2align 2
-.Llw_trap.3:
+.Llw_trap.5:
+	.long .Llw_why.4 - .Llw_trap.5
+	.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+
+	.section .rodata
+	.p2align 2
+.Llw_why.6:
 	.byte 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x27, 0x64, 0x69, 0x76
 	.byte 0x2e, 0x75, 0x27, 0x20, 0x74, 0x72, 0x61, 0x70, 0x70, 0x65, 0x64, 0x20, 0x28, 0x6e, 0x6f, 0x20
 	.byte 0x74, 0x72, 0x61, 0x70, 0x20, 0x63, 0x6f, 0x64, 0x65, 0x29
 
 	.section .rodata
 	.p2align 2
-.Llw_trap.4:
+.Llw_trap.7:
+	.long .Llw_why.6 - .Llw_trap.7
+	.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+
+	.section .rodata
+	.p2align 2
+.Llw_why.8:
 	.byte 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x27, 0x64, 0x69, 0x76
 	.byte 0x2e, 0x73, 0x27, 0x20, 0x74, 0x72, 0x61, 0x70, 0x70, 0x65, 0x64, 0x20, 0x28, 0x6e, 0x6f, 0x20
 	.byte 0x74, 0x72, 0x61, 0x70, 0x20, 0x63, 0x6f, 0x64, 0x65, 0x29
+
+	.section .rodata
+	.p2align 2
+.Llw_trap.9:
+	.long .Llw_why.8 - .Llw_trap.9
+	.byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 
 	.section .note.GNU-stack,"",@progbits

@@ -80,15 +80,26 @@ static void section_bytes(const g_mod *g, const m_mod *m, bool records, const ch
         }
         return;
     }
+    uint32_t *at = calloc((size_t)m->syms.len + 1, sizeof *at);
+    if (!at) abort();
     for (uint32_t s = g->syms.len; s < m->syms.len; s++) {
         const m_sym *ms = m_mod_symbol(m, s);
         if (!ms->local) continue;
         char label[64];
         snprintf(label, sizeof label, "\n%.*s:\n", (int)ms->len, ms->name);
-        if (!strstr(text, label)) continue; /* only the records a function refers to */
+        if (!strstr(text, label)) continue; /* only the records a function refers to, and what they name */
         while (out->len % ms->align) g_putn(&out->sink, "", 1);
-        g_putn(&out->sink, (const char *)ms->bytes, ms->nbytes);
+        at[s] = (uint32_t)out->len;
+        uint32_t from = 0;
+        for (uint32_t d = 0; d < ms->ndist; d++) {
+            uint32_t far = at[ms->dist[d].to] - at[s];
+            g_putn(&out->sink, (const char *)ms->bytes + from, ms->dist[d].at - from);
+            for (unsigned k = 0; k < 4; k++) g_putn(&out->sink, (const char[]){(char)(far >> (8 * k))}, 1);
+            from = ms->dist[d].at + 4;
+        }
+        g_putn(&out->sink, (const char *)ms->bytes + from, ms->nbytes - from);
     }
+    free(at);
 }
 
 static unsigned modules, refused_modules, goldens;

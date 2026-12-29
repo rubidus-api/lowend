@@ -332,6 +332,11 @@ g_err g_mod_fname(g_mod *m, const char *name, size_t len, uint32_t *out) {
     return e != G_OK ? e : g_vec_push(&m->fnames, &m->arena, &x, out);
 }
 
+void g_mod_no_places(g_mod *m) {
+    for (uint32_t n = 0; n < m->nodes.len; n++) ((g_nodeinfo *)g_vec_at(&m->nodes, n))->loc = G_NONE;
+    m->locs.len = m->files.len = m->fnames.len = 0;
+}
+
 const g_name *g_mod_loc_fn(const g_mod *m, uint32_t loc) {
     if (loc >= m->locs.len) return nullptr;
     uint32_t fn = ((const g_locinfo *)g_vec_at(&m->locs, loc))->fn;

@@ -112,8 +112,12 @@ class Module:
     claims: list = field(default_factory=list)  # what the disjoint statements promise of this run
     events: list["Event"] = field(default_factory=list)  # what an observer sees, in the order written
     loops: list["LoopRun"] = field(default_factory=list)  # the loops met, in the order written
+    prods: list[tuple] = field(default_factory=list)  # (a, b): what plain multiplications were given
+    cmps: list[tuple] = field(default_factory=list)  # (a, b): what comparisons were given
     quots: list[tuple] = field(default_factory=list)  # (signed, a, d, a/d): divisions by a constant left as unknowns
     cut: set[str] = field(default_factory=set)  # functions whose calls stay events (verify_modules)
+    unfold: dict[str, int] = field(default_factory=dict)  # but calls of itself followed so many levels deep
+    prune: bool = False  # calls that no input reaches are no events: following a call can show it
     symbols: set[str] = field(default_factory=set)  # whose address was taken
     side: str = ""  # put into the names of what a loop carries and gives, where they are not taken to be equal
     trace: list[tuple] = field(default_factory=list)  # ("enter", k), ("leave", k), ("event", k) as they are met
@@ -786,6 +790,386 @@ func @f({p}: ptr, {n}: {ty}, {st}) -> (st) {{
     return found
 
 
+APART: set[tuple[int, int]] = set()
+
+
+def rounds_apart(size: int, pb: int, timeout_ms: int, show) -> None:
+    """Shows, for any numbers: where rounds j and k are two of m, and rows of m * size bytes at p and q do not go past
+    the end of the address space, and p is q or p + m * size <= q, the bytes p + j * size .. and q + k * size .. are
+    apart, and so with p and q changed over. In steps, the products first, for sums are easy without them."""
+    if (size, pb) in APART:
+        return
+    j, k, m, p, q, x, y, end = z3.BitVecs("j k m p q x y end", pb)
+    most, step = bv_val((1 << pb) // size - 1, pb), bv_val(size, pb)
+    show(z3.And(z3.ULE(j * step, m * step - step), z3.UGE(m * step, step)), z3.ULE(m, most), z3.ULT(j, m))
+    show(z3.And(z3.UGE(k * step, j * step), z3.UGE(k * step - j * step, step)), z3.ULE(k, most), z3.ULT(j, k))
+    # x and y stand for j * size and k * size
+    in_ = [z3.UGE(end, step), z3.ULE(x, end - step), z3.ULE(y, end - step), z3.ULE(p, ~end), z3.ULE(q, ~end)]
+
+    def apart_(a, b):
+        return z3.And(z3.UGE(a - b, step), z3.UGE(b - a, step))
+    show(apart_(p + x, p + y), *in_, z3.ULE(x, y), z3.UGE(y - x, step))
+    # p + x + size <= p + end <= q <= q + y, none of which goes past the end
+    show(z3.And(z3.ULE(p + x, p + end - step), z3.UGE(p + end, step)), *in_)
+    show(z3.ULE(q, q + y), *in_)
+    a, b, c = z3.BitVecs("a b c", pb)
+    show(apart_(a, b), z3.UGE(c, step), z3.ULE(a, c - step), z3.ULE(c, b), z3.ULE(b, bv_val(-1, pb) - step))
+    show(z3.ULE(q + y, bv_val(-1, pb) - step), *in_)
+    APART.add((size, pb))
+
+
+def sums_named(fs: list) -> list:
+    """The formulas fs with a new variable for the sum of variables that is a part of the most longer sums, as a - b
+    in j + a - b, which the solver does not see is there again. No more and no less is claimed: with d for a - b, a is
+    d + b, and a goes through all numbers just when d does, whatever b is. One sum only: a second makes the first long."""
+    fs = [z3.simplify(f) for f in fs]
+    sums, seen, todo = [], set(), list(fs)
+    while todo:
+        e = todo.pop()
+        if e.get_id() in seen:
+            continue
+        seen.add(e.get_id())
+        todo += e.children()
+        if z3.is_app_of(e, z3.Z3_OP_BADD):
+            of = {}
+            for t in e.children():
+                times = z3.is_app_of(t, z3.Z3_OP_BMUL) and t.num_args() == 2 and z3.is_bv_value(t.arg(0))
+                by, x = (t.arg(0).as_long(), t.arg(1)) if times else (1, t)
+                of[x.get_id()] = by, x
+            sums.append((e, of))
+    most, best = 0, None
+    for e, of in sums:
+        if not all(z3.is_const(x) and not z3.is_bv_value(x) for _, x in of.values()):
+            continue
+        once = next(((by, x) for by, x in of.values() if by in (1, (1 << e.size()) - 1)), None)
+        longer = sum(len(o) > len(of) and all(k in o and o[k][0] == by for k, (by, _) in of.items()) for _, o in sums)
+        if once and longer > most:
+            most, best = longer, (e, *once)
+    if best is None:
+        return fs
+    e, by, x = best
+    d, rest = z3.BitVec(f"sum!{e.get_id()}", e.size()), z3.simplify(e - by * x)
+    return [z3.simplify(z3.substitute(f, (x, d - rest if by == 1 else rest - d))) for f in fs]
+
+
+def undone(fn: Func, mod: Module, timeout_ms: int) -> int:
+    """Takes out the rounds of a loop done ahead of it, 16 bytes at a time, where shown to be rounds of that loop.
+    How many such parts there were.
+
+    The text is `if go { ahead } else { nothing }` and then a loop L that begins with what the if gives. The arm
+    `ahead` is a memcpy or a loop over lanes, and the claim is that it leaves what L does after m rounds from where
+    the other arm begins it, with m the difference of a parameter of L that grows by 1. So the if can be left out
+    for its other arm: L goes the m rounds itself. Shown by the solver, for any numbers with go:
+
+    1. in any round j < m of L nothing but the way to `next` can be taken, and each parameter is then its first
+       value plus j times a step, or one that is gathered, whatever it holds;
+    2. the k-th access of round j is at the k-th access of round 0 plus j * size;
+    3. a write of one round touches no byte that another round j' < m reads or writes, or their classes are stated
+       disjoint. So whole rounds can be done access by access: the k-th of several rounds, then the next one's;
+    4. the lane loop goes round for q = 0, per, 2 * per .. up to m, and its k-th access is the k-th of the rounds
+       q .. q + per - 1, lane e that of round q + e, and it asks for no
+       more alignment; each lane stored is what that round stores;
+    5. with G what the arm makes of the lanes gathered: G of the first lanes is the first value, and G after a
+       lane round is what the `per` rounds make of G before it.
+
+    Taken as given: the bytes a row of m rounds reads or writes do not go past the end of the address space, for L
+    goes all those rounds."""
+    pb = mod.ptr_bits
+    kinds: dict[str, str] = {v: t for v, t, _ in fn.params}
+    is_: dict[str, str] = {}
+    found = 0
+
+    class Other(Exception):
+        """Not a part of this kind."""
+
+    def arms_of(nd: Node) -> list[list[Node]]:
+        return [nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)]
+
+    def collect(nodes: list[Node]) -> None:
+        for nd in nodes:
+            kinds.update({r.name: r.ty for r in nd.results} | {p: t for p, t, _ in nd.params})
+            for arm in arms_of(nd):
+                collect(arm)
+
+    def show(claim, *given) -> None:
+        asked = [*given, z3.Not(claim)]
+        # first with products left unknown, and first with a name for a sum that is there again
+        for way in (lambda: map(blurred, sums_named(asked)), lambda: map(blurred, asked), lambda: sums_named(asked), lambda: asked):
+            s = z3.Solver()
+            s.set("timeout", timeout_ms)
+            s.add(*way())
+            if s.check() == z3.unsat:
+                return
+        raise Other
+
+    def free(name: str):
+        return z3.BitVec(f"u{name}", ty_bits(kinds[name], pb))
+
+    pure = {"const", "add", "sub", "mul", "and", "or", "xor", "shl", "shr", "ptradd", "icmp", "select", "zext", "sext", "trunc",
+            "bitcast", "addo", "subo", "mulo", "splat", "extract"}
+
+    def is_pure(nd: Node) -> bool:
+        return nd.op.partition(".")[0] in pure and not any(b for b in arms_of(nd))
+
+    def run(nd: Node, env: dict) -> None:
+        if nd.op == "mulo.u" and kinds[nd.args[0]] != "i128":  # the product, and whether its upper half is 0, by itself
+            a, b = sorted((env[v] for v in nd.args), key=lambda x: x.get_id())
+            by = next((v.as_long() for v in map(z3.simplify, (a, b)) if z3.is_bv_value(v)), None)
+            x = b if z3.is_bv_value(z3.simplify(a)) else a
+            top = (1 << a.size()) - 1
+            over = (z3.UGT(x, top // by) if by else z3.BoolVal(False)) if by is not None else unknown_fn("high_mul", [a, b], a.sort()) != 0
+            env.update(zip([r.name for r in nd.results], (a * b, z3.If(over, bv_val(1, 1), bv_val(0, 1)))))
+            return
+        no = z3.BoolVal(False)
+        st = ExecState(env, dict(kinds), None, no, bv_val(0, 32), no, [], no, {}, no, [])
+        exec_nodes([nd], st, pb, [0], [], mod=Module(ptr_bits=pb))
+        env.update(st.env)
+
+    def ways(nodes: list[Node], env: dict, when: tuple, seen: tuple):
+        """(conditions, accesses, regions left, -1 for next or None for a trap, values given), each way through."""
+        for k, nd in enumerate(nodes):
+            op = nd.op.partition(".")[0]
+            if op in ("exit", "next"):
+                yield when, seen, -1 if op == "next" else nd.exit_k, [env[a] for a in nd.args if kinds.get(a, "st") != "st"]
+                return
+            if op in ("if", "block"):
+                c = env[nd.args[0]] == 1 if op == "if" else None
+                names = [r.name for r in nd.results if r.ty != "st"]
+                for cond, arm in [((), nd.body)] if op == "block" else [((c,), nd.body), ((z3.Not(c),), nd.else_body)]:
+                    for w, s, out, vals in ways(arm, dict(env), (*when, *cond), seen):
+                        if out == 0:
+                            yield from ways(nodes[k + 1 :], env | dict(zip(names, vals)), w, s)
+                        else:
+                            yield w, s, out if out is None or out < 0 else out - 1, vals
+                return
+            if op == "trapif":
+                c = env[nd.args[0]] == 1
+                yield (*when, c), seen, None, []
+                when = (*when, z3.Not(c))
+            elif op in ("load", "store"):
+                if "volatile" in nd.flags:
+                    raise Other
+                puts = op == "store"
+                v = nd.args[1] if puts else nd.results[0].name
+                if not puts:
+                    env[v] = free(v)
+                seen = (*seen, (puts, env[nd.args[0]], env[v], parse_int_lit(nd.attrs.get("class", "0")), parse_int_lit(nd.attrs.get("align", "1"))))
+            elif is_pure(nd):
+                run(nd, env)
+            elif op != "fact":
+                raise Other
+        raise Other
+
+    def ahead(arm: list[Node], env: dict) -> tuple[list[Node], Node, list[Node], list[str]]:
+        big = [k for k, nd in enumerate(arm) if nd.op in ("loop", "memcpy")]
+        if len(big) != 1 or arm[-1].op != "exit" or arm[-1].exit_k or not all(is_pure(nd) for k, nd in enumerate(arm[:-1]) if k != big[0]):
+            raise Other
+        return arm[: big[0]], arm[big[0]], arm[big[0] + 1 : -1], arm[-1].args
+
+    def leave_out(nd: Node, other: list[Node], nodes: list[Node], at: int, are: dict, env: dict) -> None:
+        is_.update(zip([r.name for r in nd.results], other[-1].args))
+        env.update(are)
+        nodes[at : at + 1] = other[:-1]
+
+    def one(nodes: list[Node], at: int, env: dict) -> None:
+        nd, outer = nodes[at], env
+        to = next((k for k in range(at + 1, len(nodes)) if not is_pure(nodes[k])), None)
+        if to is None or nodes[to].op != "loop":
+            raise Other
+        loop, between = nodes[to], nodes[at + 1 : to]
+        go = env[nd.args[0]] == 1
+        arm, other = nd.body, nd.else_body
+        if not any(n.op in ("loop", "memcpy") for n in arm):
+            go, arm, other = z3.Not(go), other, arm
+        if not other or other[-1].op != "exit" or other[-1].exit_k or not all(is_pure(n) for n in other[:-1]):
+            raise Other
+        # what the if gives is asked for by nothing but what the loop begins with
+        given = {r.name for r in nd.results}
+        for n in between:
+            if given & set(n.args):
+                given |= {r.name for r in n.results}
+        inner = set(map(id, between))
+
+        def used(ns: list[Node]) -> bool:
+            return any((id(n) not in inner and given & set(n.args)) or (n is not loop and given & {v for _, _, v in n.params})
+                       or n.sym in given or any(used(b) for b in arms_of(n)) for n in ns)
+        if used(fn.body):
+            raise Other
+        before, work, after, gives = ahead(arm, env)
+        env = dict(env)
+        for n in between:
+            if not any(r.name in given for r in n.results):
+                run(n, env)
+        # the state goes through: the arms, the work and the loop have one each
+        state = nd.results[-1]
+        came = [v for _, t, v in loop.params if t == "st"]
+        if state.ty != "st" or came != [state.name] or not (work.results and work.results[-1].ty == "st" and gives[-1] == work.results[-1].name):
+            raise Other
+        if other[-1].args[-1] != (work.args[-1] if work.op == "memcpy" else [v for _, t, v in work.params if t == "st"][-1]):
+            raise Other
+
+        fast, slow = dict(env), dict(env)
+        for n in before:
+            run(n, fast)
+        for n in other[:-1]:
+            run(n, slow)
+        named = [r.name for r in nd.results[:-1]]
+        off = None
+        if work.op == "loop":
+            for r in work.results[:-1]:
+                fast[r.name] = free(r.name)
+        for n in after:
+            run(n, fast)
+
+        def begun(vals: dict, args: list[str]) -> dict:
+            e = env | dict(zip(named, (vals[a] for a in args)))
+            for n in between:
+                run(n, e)
+            return {p: e[v] for p, t, v in loop.params if t != "st"}
+        ends, start = begun(fast, gives), begun(slow, other[-1].args)
+
+        # 1: a round of L from any state, and which of its parameters count
+        any_ = env | {p: free(p) for p in start}
+        nexts = [w for w in ways(loop.body, dict(any_), (), ()) if w[2] == -1]
+        params = list(start)
+        step: dict[str, int] = {}
+        for i, p in enumerate(params):
+            for w in nexts[:1]:
+                by = z3.simplify(w[3][i] - any_[p])
+                if z3.is_bv_value(by):
+                    step[p] = by.as_long()
+        ones = [p for p in params if step.get(p) == 1]
+        if not ones:
+            raise Other
+        m = z3.simplify(ends[ones[0]] - start[ones[0]])
+        j, j2, q = z3.BitVecs("j j2 q", pb)
+
+        def round_(n, more: dict) -> dict:
+            return env | {p: start[p] + n * bv_val(step[p], start[p].size()) if p in step else more.get(p, any_[p]) for p in params}
+        if any(start[p].size() != pb for p in step):
+            raise Other
+        here = [go, z3.ULT(j, m)]
+        way = None
+        for w in ways(loop.body, round_(j, {}), (), ()):
+            try:
+                show(z3.BoolVal(False), *here, *w[0])
+            except Other:
+                if way is not None or w[2] != -1:
+                    raise
+                way = w
+        if way is None:  # no round goes on, so the arm must be one that is never taken
+            show(z3.Not(go))
+            leave_out(nd, other, nodes, at, dict(zip(named, (slow[v] for v in other[-1].args))), outer)
+            return
+        rows = way[1]
+        for i, p in enumerate(params):
+            if p in step:
+                show(way[3][i] == start[p] + (j + 1) * step[p], *here)
+        # 2
+        size = rows[0][2].size() // 8 if rows else 0
+        if size not in (1, 2, 4, 8) or any(r[2].size() != 8 * size for r in rows):
+            raise Other
+        zero = bv_val(0, pb)
+        first = [z3.simplify(z3.substitute(r[1], (j, zero))) for r in rows]
+        for r, f in zip(rows, first):
+            show(r[1] == f + j * size, *here)
+        fits = [z3.ULE(m, bv_val((1 << pb) // size - 1, pb)), *(z3.ULE(f, bv_val(-1, pb) - m * size) for f in first)]
+        # 3: the rows are one, or one ends before the other begins
+        rounds_apart(size, pb, timeout_ms, show)
+        end = m * size
+        for a, (puts, _, _, cls, _) in enumerate(rows):
+            for b, (_, _, _, cls2, _) in enumerate(rows):
+                if puts and (cls, cls2) not in mod.disjoint:
+                    show(z3.Or(first[a] == first[b], z3.ULE(first[a] + end, first[b]), z3.ULE(first[b] + end, first[a])), go)
+        # what the arm leaves in the parameters that count
+        for p in params:
+            if p in step:
+                show(ends[p] == start[p] + m * step[p], go)
+        gathered = [p for p in params if p not in step]
+        if work.op == "memcpy":
+            to_, from_, n = (fast[a] for a in work.args[:3])
+            if gathered or [r[0] for r in rows] != [False, True]:
+                raise Other
+            show(z3.And(rows[1][2] == rows[0][2], to_ == first[1], from_ == first[0], n == m * size), *here)
+            show(n == m * size, go)
+        else:
+            # 4
+            per = 16 // size
+            vals = [(p, v) for p, t, v in work.params if t != "st"]
+            accs = [r.name for r in work.results[:-1]]
+            off, acc = vals[0][0], [p for p, _ in vals[1:]]
+            if len(acc) != len(accs) or [kinds[p] for p in acc] != [kinds[r] for r in accs]:
+                raise Other
+            show(fast[vals[0][1]] == 0, go)
+            show(z3.And(z3.URem(m, bv_val(per, pb)) == 0, z3.UGE(m, per)), go)
+            at_q = [go, z3.URem(q, bv_val(per, pb)) == 0, z3.ULT(q, m), *fits]
+            for leaves, seen, out, got in ways(work.body, fast | {p: free(p) for p in acc} | {off: q * size}, (), ()):
+                if out is None or out > 0 or [(s[0], s[3]) for s in seen] != [(r[0], r[3]) for r in rows] or any(s[4] > r[4] for s, r in zip(seen, rows)):
+                    raise Other
+                show((q + per == m) if out == 0 else z3.And(q + per != m, got[0] == (q + per) * size), *at_q, *leaves)
+                new = got if out == 0 else got[1:]
+                reads = [[z3.Extract(8 * size * (e + 1) - 1, 8 * size * e, s[2]) for e in range(per)] for s in seen]
+                for s, f in zip(seen, first):
+                    if s[2].size() != 128:
+                        raise Other
+                    show(s[1] == f + q * size, *at_q)
+
+                def after_(names: list[str], vs: list) -> dict:
+                    sub = [(free(a), v) for a, v in zip(names, vs)]
+                    return {p: z3.substitute(ends[p], *sub) for p in gathered}
+                now = after_(accs, [free(p) for p in acc])
+                for e in range(per):
+                    swap = [(r[2], reads[k][e]) for k, r in enumerate(rows) if not r[0]] + [(j, q + e)] + [(any_[p], now[p]) for p in gathered]
+                    for k, r in enumerate(rows):
+                        if r[0]:
+                            show(reads[k][e] == z3.substitute(r[2], *swap), *at_q)
+                    now = {p: z3.substitute(way[3][params.index(p)], *swap) for p in gathered}
+                # 5
+                for p, v in after_(accs, new).items():
+                    show(v == now[p], *at_q, *leaves)
+                for p, v in after_(accs, [fast[v] for _, v in vals[1:]]).items():
+                    show(v == start[p], go)
+        leave_out(nd, other, nodes, at, dict(zip(named, (slow[v] for v in other[-1].args))), outer)
+
+    def walk(nodes: list[Node], env: dict) -> None:
+        nonlocal found
+        at = 0
+        while at < len(nodes):
+            nd = nodes[at]
+            if nd.op == "if" and any(n.op in ("loop", "memcpy") for n in [*nd.body, *nd.else_body]):
+                try:
+                    one(nodes, at, env)
+                    found += 1
+                    continue
+                except (Other, KeyError, z3.Z3Exception):
+                    pass
+            for arm in arms_of(nd):
+                walk(arm, env | {p: free(p) for p, t, _ in nd.params if t != "st"})
+            if is_pure(nd):
+                run(nd, env)
+            else:
+                env.update({r.name: free(r.name) for r in nd.results if r.ty != "st"})
+            at += 1
+
+    def rename(nodes: list[Node]) -> None:
+        for nd in nodes:
+            nd.args = [is_.get(v, v) for v in nd.args]
+            nd.params = [(p, t, is_.get(v, v)) for p, t, v in nd.params]
+            for arm in arms_of(nd):
+                rename(arm)
+
+    def any_ahead(nodes: list[Node]) -> bool:
+        return any((nd.op == "if" and any(n.op in ("loop", "memcpy") for n in [*nd.body, *nd.else_body]) and any(n.op == "loop" for n in nodes[k + 1 :]))
+                   or any(any_ahead(arm) for arm in arms_of(nd)) for k, nd in enumerate(nodes))
+
+    if not any_ahead(fn.body):
+        return 0
+    collect(fn.body)
+    walk(fn.body, {v: free(v) for v, t, _ in fn.params if t != "st"})
+    rename(fn.body)
+    return found
+
+
 # ---------------------------------------------------------------------------
 # Certificate checker (independent drop: vs removed trapif count)
 # ---------------------------------------------------------------------------
@@ -845,6 +1229,312 @@ def check_certs(before: Module, after: Module) -> tuple[bool, str]:
     if ok:
         return True, "check-certs: ok"
     return False, "check-certs: FAIL\n  " + "\n  ".join(msgs)
+
+
+# ---------------------------------------------------------------------------
+# Checks left out: AFTER is BEFORE without some `trapif`, and none of those can fire
+# ---------------------------------------------------------------------------
+
+def without_checks(before: list[Node], after: list[Node], same: dict[str, str], gone: dict[int, str]) -> str | None:
+    """Whether AFTER's nodes are BEFORE's, in order, but for checks that are left out: their ids go to `gone`, and the
+    state goes straight through them. `x rem.u n` may be missing too, x in its place ("below" in `gone`), or stand there
+    as `x == n ? 0 : x` ("most"). `same`: what each value of AFTER is called in BEFORE. None, or what differs."""
+    def named(v: str) -> str:
+        return same.get(v, v)
+
+    k = 0
+    through: dict[str, str] = {}  # a state after a check that is gone -> the one before it
+
+    def state(v: str) -> str:
+        while v in through:
+            v = through[v]
+        return v
+
+    for b in before:
+        a = after[k] if k < len(after) else None
+        alike = a is not None and (a.op, a.attrs, a.flags, a.sym, a.exit_k) == (b.op, b.attrs, b.flags, b.sym, b.exit_k) \
+            and [named(x) for x in a.args] == [state(x) for x in b.args] and [r.ty for r in a.results] == [r.ty for r in b.results] \
+            and [(t, i and named(i)) for _, t, i in a.params] == [(t, i and state(i)) for _, t, i in b.params]
+        if not alike:
+            if b.op in ("rem.u", "rem.u.nt"):
+                x, n = b.args[:2]
+                if len(b.args) > 2:  # one that may trap has the state go through
+                    through[b.results[1].name] = state(b.args[2])
+                q = after[k : k + 3]
+                if [nd.op for nd in q] == ["icmp.eq", "const", "select"] and [named(v) for v in q[0].args] == [x, n] \
+                        and parse_int_lit(q[1].args[0]) == 0 and q[2].args[:2] == [q[0].results[0].name, q[1].results[0].name] \
+                        and named(q[2].args[2]) == x and q[2].results[0].ty == b.results[0].ty:
+                    gone[id(b)] = "most"
+                    same[q[2].results[0].name] = b.results[0].name
+                    k += 3
+                else:
+                    gone[id(b)] = "below"
+                    through[b.results[0].name] = state(x)
+                continue
+            if b.op != "trapif":
+                return f"{b.raw_line.strip() or b.op!r} is not in AFTER as it was"
+            gone[id(b)] = "never"
+            through[b.results[0].name] = state(b.args[1])
+            continue
+        k += 1
+        same.update((x.name, y.name) for x, y in zip(a.results, b.results))
+        same.update((x, y) for (x, _, _), (y, _, _) in zip(a.params, b.params))
+        if [c for c, _ in a.cases] != [c for c, _ in b.cases]:
+            return "a switch has other cases"
+        for x, y in zip([a.body, a.else_body, a.default_body, *(c for _, c in a.cases)], [b.body, b.else_body, b.default_body, *(c for _, c in b.cases)]):
+            for n in y:  # a state that went through a check outside goes in as what it was
+                spread(n, through)
+            why = without_checks(y, x, same, gone)
+            if why:
+                return why
+    return None if k == len(after) else "AFTER has more nodes"
+
+
+def spread(nd: Node, through: dict[str, str]) -> None:
+    """Puts the state before a check that is gone in place of the one after it, in nd and all inside it."""
+    def state(v):
+        while v in through:
+            v = through[v]
+        return v
+
+    nd.args = [state(x) for x in nd.args]
+    nd.params = [(n, t, i and state(i)) for n, t, i in nd.params]
+    for inner in (nd.body, nd.else_body, nd.default_body, *(c for _, c in nd.cases)):
+        for n in inner:
+            spread(n, through)
+
+
+class CannotFire:
+    """Shows of the checks in `gone` that none fires in any run of fn, by one walk along the text that keeps what
+    holds at each place: what every check passed and every `if` taken says of its condition, what facts state, how
+    each value is made. A load, a call and a float give anything. Of what a loop carries, and of what a region
+    gives, it is guessed that it is at most, or below, a value from before that something in the function is compared
+    with; a guess that one way in does not bear out is dropped and the walk begun again, until all are borne out.
+    A guess is used only behind the place that establishes it, as in relate_loops."""
+
+    def __init__(self, mod: Module, fn: Func, gone: dict[int, str], timeout_ms: int):
+        self.mod, self.fn, self.gone, self.ms = mod, fn, gone, timeout_ms
+        self.false: set[tuple] = set()  # the guesses dropped
+        self.guessed: set[str] = set()  # the values something was ever guessed of
+        self.within: dict[int, list] = {}  # by loop: what is compared in it
+        self.tops = self.collect(fn.body)  # (a, b): compared in the loop one is in, or in the function
+
+    def collect(self, nodes: list[Node]) -> list[tuple[str, str]]:
+        out = []
+        for nd in nodes:
+            if nd.op.startswith("icmp."):
+                out += [(nd.args[0], nd.args[1]), (nd.args[1], nd.args[0])]
+            if nd.op.startswith("rem.u"):
+                out.append((nd.args[1], nd.results[0].name))
+            mine = [t for inner in (nd.body, nd.else_body, nd.default_body, *(c for _, c in nd.cases)) for t in self.collect(inner)]
+            if nd.op == "loop":
+                self.within[id(nd)] = mine
+            out += mine
+        return out
+
+    def bits(self, ty: str) -> int:
+        return ty_bits(ty, self.mod.ptr_bits)
+
+    def fresh(self, name: str, ty: str):
+        self.env[name] = z3.FreshConst(z3.BitVecSort(self.bits(ty)), name.strip("%"))
+        self.tys[name] = ty
+        return self.env[name]
+
+    def holds(self, claim) -> bool:
+        self.sol.push()
+        self.sol.add(z3.Not(claim))
+        self.res = self.sol.check()
+        self.sol.pop()
+        return self.res == z3.unsat
+
+    def guesses(self, name: str, older: set[str]) -> list[tuple]:
+        """(name, what it stays below, strictly or not), of those not dropped."""
+        ty = self.tys[name]
+        if ty not in ("i32", "i64"):
+            return []
+        tops = dict.fromkeys(x for x, y in self.tops if x in older and (y not in older or y in self.guessed) and self.tys.get(x) == ty)
+        if tops:
+            self.guessed.add(name)
+        return [g for t in tops for g in ((name, t, False), (name, t, True)) if g not in self.false]
+
+    def claim(self, g: tuple, value):
+        top = self.env[g[1]]
+        return z3.ULT(value, top) if g[2] else z3.ULE(value, top)
+
+    def settle(self, gs: list[tuple], value) -> None:
+        for g in gs:
+            if g not in self.false and not self.holds(self.claim(g, value)):
+                self.false |= {g, (*g[:2], True)}  # not at most it, so not below it either
+
+    def run(self) -> list[tuple[Node, str]]:
+        """The checks of `gone` not shown, and why."""
+        while True:
+            before = len(self.false)
+            self.sol, self.env, self.tys, self.left = z3.SolverFor("QF_BV"), {}, {}, []
+            self.sol.set("timeout", self.ms)
+            for name, ty, _ in self.fn.params:
+                if ty != "st":
+                    self.fresh(name, ty)
+            self.walk(self.fn.body, [])
+            if len(self.false) == before:
+                return self.left
+
+    def inside(self, nodes: list[Node], around: list, given=None) -> bool:
+        """Walks a region; what is learned in it ends with it. Whether its end or an exit to just behind it is reached."""
+        self.sol.push()
+        if given is not None:
+            self.sol.add(given)
+        self.walk(nodes, around)
+        self.sol.pop()
+        return comes_back(nodes)
+
+    def walk(self, nodes: list[Node], around: list) -> None:
+        """`around`: for each region around, inner last, the guesses of each value its node gives."""
+        env, sol = self.env, self.sol
+        for nd in nodes:
+            op, _, sub = nd.op.replace(".nt", "").partition(".")
+            if op == "exit":
+                if nd.exit_k < len(around):
+                    for gs, a in zip(around[-1 - nd.exit_k][0], nd.args):
+                        self.settle(gs, env.get(a))
+                continue
+            if op == "next":
+                for gs, a in zip(around[-1][1], nd.args):
+                    self.settle(gs, env.get(a))
+                continue
+            if op == "trapif":
+                c = env[nd.args[0]] == 0
+                if id(nd) in self.gone and not self.holds(c):
+                    self.left.append((nd, "it may fire" if self.res == z3.sat else "no answer in time"))
+                sol.add(c)
+                continue
+            if op == "fact":
+                v = env[nd.args[0]]
+                lo, hi = (bv_val(parse_int_lit(nd.attrs[k]), v.size()) for k in ("lo", "hi"))
+                sol.add(z3.ULE(v - lo, hi - lo))
+                continue
+            vals = [r for r in nd.results if r.ty != "st"]
+            if op in ("if", "block", "loop", "switch"):
+                older = {n for n in env}
+                for r in vals:
+                    self.tys[r.name] = r.ty
+                gives = [self.guesses(r.name, older) if r.ty != "st" else [] for r in nd.results]
+                if op == "if":
+                    c = env[nd.args[0]] == 1
+                    back = self.inside(nd.body, [*around, (gives, [])], c), self.inside(nd.else_body, [*around, (gives, [])], z3.Not(c))
+                    if back != (True, True):
+                        sol.add(c if back[0] else z3.Not(c) if back[1] else z3.BoolVal(False))
+                elif op == "loop":
+                    for n, t, _ in nd.params:
+                        self.tys[n] = t
+                    outside, self.tops = self.tops, self.within[id(nd)]
+                    keeps = [self.guesses(n, older) if t != "st" else [] for n, t, _ in nd.params]
+                    for gs, (_, _, init) in zip(keeps, nd.params):
+                        self.settle(gs, env.get(init))
+                    sol.push()
+                    for gs, (n, t, _) in zip(keeps, nd.params):
+                        if t != "st":
+                            v = self.fresh(n, t)
+                            sol.add(*(self.claim(g, v) for g in gs if g not in self.false))
+                    self.walk(nd.body, [*around, (gives, keeps)])
+                    sol.pop()
+                    self.tops = outside
+                else:
+                    for inner in (nd.body, nd.default_body, *(c for _, c in nd.cases)):
+                        self.inside(inner, [*around, (gives, [])])
+                for n in [n for n in env if n not in older]:
+                    del env[n]  # what was made inside is not seen from here
+                for gs, r in zip(gives, nd.results):
+                    if r.ty != "st":
+                        v = self.fresh(r.name, r.ty)
+                        sol.add(*(self.claim(g, v) for g in gs if g not in self.false))
+                continue
+            if id(nd) in self.gone:  # x rem.u n: a 0 for n would trap
+                x, n = (env[a] for a in nd.args[:2])
+                if not self.holds(z3.ULT(x, n) if self.gone[id(nd)] == "below" else z3.And(z3.ULE(x, n), z3.Or(n != 0, z3.BoolVal(nd.op.endswith(".nt"))))):
+                    self.left.append((nd, "x may be larger" if self.res == z3.sat else "no answer in time"))
+            for r in vals:
+                self.tys[r.name] = r.ty
+            if vals and vals[0].ty in TY_INT_BITS and all(x in env for x in nd.args if x.startswith("%")):
+                if self.made(nd, op, sub, vals):
+                    continue
+            for r in vals:
+                self.fresh(r.name, r.ty)
+
+    def made(self, nd: Node, op: str, sub: str, vals: list[ValDecl]) -> bool:
+        """Says what an operation gives, if it is one that is followed."""
+        env, name, w = self.env, vals[0].name, self.bits(vals[0].ty)
+        if op == "const":
+            env[name] = bv_val(parse_int_lit(nd.args[0]), w)
+            return True
+        xs = [env[a] for a in nd.args if a.startswith("%")]
+        bit = lambda c: z3.If(c, bv_val(1, 1), bv_val(0, 1))
+        if op == "icmp":
+            env[name] = bit(eval_icmp(sub, *xs))
+        elif op in ("add", "sub", "and", "or", "xor"):
+            x, y = xs
+            env[name] = x + y if op == "add" else x - y if op == "sub" else x & y if op == "and" else x | y if op == "or" else x ^ y
+        elif op in ("addo", "subo"):
+            x, y = xs
+            ext = z3.SignExt if sub == "s" else z3.ZeroExt
+            wide = ext(1, x) + ext(1, y) if op == "addo" else ext(1, x) - ext(1, y)
+            env[name] = x + y if op == "addo" else x - y
+            env[vals[1].name] = bit(wide != ext(1, env[name]))
+        elif op == "mulo" and sub == "u":
+            x, y = xs
+            self.fresh(name, vals[0].ty)
+            k = next((v for v in map(z3.simplify, (y, x)) if z3.is_bv_value(v) and v.as_long() > 0), None)
+            if k is not None:  # x * k is past the end where x is above the end divided by k
+                env[vals[1].name] = bit(z3.UGT(x if k.eq(z3.simplify(y)) else y, bv_val(((1 << w) - 1) // k.as_long(), w)))
+            else:
+                self.fresh(vals[1].name, "i1")
+                for a in range(4, w, 4):  # both below powers of two that make no more than the end
+                    self.sol.add(z3.Implies(z3.And(z3.ULE(x, bv_val(1 << a, w)), z3.ULT(y, bv_val(1 << (w - a), w))), env[vals[1].name] == 0))
+        elif op in ("div", "rem") and sub == "u":
+            x, y = xs
+            v = self.fresh(name, vals[0].ty)
+            self.sol.add(y != 0, z3.ULE(v, x))  # a zero traps, or is ruled out by who wrote .nt
+            if op == "rem":
+                self.sol.add(z3.ULT(v, y))
+        elif op in ("shl", "shr") and z3.is_bv_value(z3.simplify(xs[1])):
+            env[name] = xs[0] << xs[1] if op == "shl" else xs[0] >> xs[1] if sub == "s" else z3.LShR(xs[0], xs[1])
+            if z3.simplify(xs[1]).as_long() >= w:
+                self.fresh(name, vals[0].ty)
+        elif op == "select":
+            env[name] = z3.If(xs[0] == 1, xs[1], xs[2])
+        elif op == "zext":
+            env[name] = z3.ZeroExt(w - xs[0].size(), xs[0])
+        elif op == "sext":
+            env[name] = z3.SignExt(w - xs[0].size(), xs[0])
+        elif op == "trunc":
+            env[name] = z3.Extract(w - 1, 0, xs[0])
+        else:
+            return False
+        return True
+
+
+def comes_back(nodes: list[Node], depth: int = 0) -> bool:
+    """Whether control can go on behind the node that holds these, `depth` nodes up."""
+    return any((nd.op == "exit" and nd.exit_k == depth)
+               or any(comes_back(inner, depth + 1) for inner in (nd.body, nd.else_body, nd.default_body, *(c for _, c in nd.cases)))
+               for nd in nodes)
+
+
+def check_gone(before: Module, after: Module, timeout_ms: int) -> tuple[bool, str]:
+    """AFTER is BEFORE without some checks, and each of them is shown never to fire."""
+    msgs, total = [], 0
+    for name, bf in before.funcs.items():
+        if name not in after.funcs:
+            msgs.append(f"{name}: missing in AFTER")
+            continue
+        gone: dict[int, str] = {}
+        why = without_checks(bf.body, after.funcs[name].body, {p: q for (p, _, _), (q, _, _) in zip(after.funcs[name].params, bf.params)}, gone)
+        if why:
+            msgs.append(f"{name}: {why}")
+        elif gone:
+            total += len(gone)
+            msgs += [f"{name}: not shown, {why}: {nd.raw_line.strip()}" for nd, why in CannotFire(before, bf, gone, timeout_ms).run()]
+    return (False, "check-gone: FAIL\n  " + "\n  ".join(msgs)) if msgs else (True, f"check-gone: ok ({total} checks cannot fire or remainders are plain)")
 
 
 # ---------------------------------------------------------------------------
@@ -1094,6 +1784,14 @@ class ExecState:
 
 def active_cond(st: ExecState):
     return z3.And(z3.Not(st.trapped), z3.Not(st.returned), z3.Not(st.exited), z3.Not(st.nexted))
+
+
+def never(act) -> bool:
+    """Is there no input for which act holds?"""
+    s = z3.Solver()
+    s.set("timeout", 1000)
+    s.add(act)
+    return s.check() == z3.unsat
 
 
 def facts_of(act) -> list[tuple]:
@@ -1549,8 +2247,14 @@ def exec_nodes(
         is_nt = op_full.endswith(".nt")
         op, _, sub = base_op.partition(".")
         callee = mod.funcs.get(nd.sym) if mod and op in ("call", "tailcall") else None
-        if callee is not None and (callee.name in stack or callee.name in mod.cut):
+        deep = callee is not None and 0 < stack.count(callee.name) <= mod.unfold.get(callee.name, 0)
+        if callee is not None and not deep and (callee.name in stack or callee.name in mod.cut):
             callee = None
+        if op == "call" and callee is None and mod and mod.prune and never(act):
+            for r in nd.results:  # nobody asks what a call that is not made gives
+                if r.ty != "st":
+                    st.env[r.name], st.tys[r.name] = bv_val(0, ty_bits(r.ty, ptr_bits)), r.ty
+            continue
         show_slots(mod, st, nd, op, callee is not None)
 
         # Skip pure state-only results mapping
@@ -1902,6 +2606,7 @@ def exec_nodes(
                 r = a - b
             elif op == "mul":
                 r = a * b
+                mod.prods.append((a, b))
             elif op == "and":
                 r = a & b
             elif op == "or":
@@ -1962,6 +2667,7 @@ def exec_nodes(
             a = st.env[nd.args[0]]
             b = st.env[nd.args[1]]
             cb = eval_icmp(sub, a, b)
+            mod.cmps.append((a, b))
             st.env[nd.results[0].name] = z3.If(cb, bv_val(1, 1), bv_val(0, 1))
             st.tys[nd.results[0].name] = "i1"
             continue
@@ -2004,7 +2710,7 @@ def build_func_summary(mod: Module, fn: Func, init_params: list, init_mem):
     plan = mod.slot_plan
     mod.shown = set()
     for _ in range(2):
-        mod.touched, mod.claims, mod.events, mod.loops, mod.quots, mod.highs, mod.symbols = [], [], [], [], [], [], set()
+        mod.touched, mod.claims, mod.events, mod.loops, mod.quots, mod.highs, mod.symbols, mod.prods, mod.cmps = [], [], [], [], [], [], set(), [], []
         mod.trace, mod.slots, mod.bounds, mod.slot_plan = [], [], [], plan
         slot_ranges: list[tuple[int, int]] = []
         env, tys = {}, {}
@@ -2023,11 +2729,14 @@ class Unlike(Exception):
     pass
 
 
-def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, own: list[tuple[int, int]], timeout_ms: int, blur: bool) -> str | None:
+def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, own: list[tuple[int, int]], timeout_ms: int, blur: bool, few: bool = False, ordered: bool = False) -> str | None:
     """Two programs whose loops go round together but carry different values: a slot that became a parameter, a
     parameter that is gone. What holds between the two states at the start of every round is guessed as all
     equalities of a few shapes; those false at the entry, or false after a round from a state where all of them
     hold, are dropped until none is. The same for what the loops leave behind. None, or what is not proved.
+    `few`: only the guesses of a pass that adds parameters behind the ones there were, for a guess that is false can
+    take long to refute. `ordered`: also that what BEFORE carries or leaves is at most, or below, a value from before
+    the loop that it compares something with, for a pass that leaves out checks the order of values decides.
 
     Why this proves anything: a guess is assumed only for what comes after the place that establishes it, in the
     order of the text. Take a real run and the first point where an obligation of it fails; the values of that
@@ -2110,6 +2819,8 @@ def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, ow
     def shapes(b_sorts: list, a_sorts: list, entry: "LoopRun | None", a_entry: "LoopRun | None", mem) -> list:
         """The guesses, each a function of (values of BEFORE, its memory, values of AFTER)."""
         out = []
+        if few:
+            return [lambda b, m, a, i=i: a[i] == b[i] for i, (t, u) in enumerate(zip(b_sorts, a_sorts)) if t == u]
         for j, t in enumerate(a_sorts):
             out += [lambda b, m, a, i=i, j=j: a[j] == b[i] for i, u in enumerate(b_sorts) if u == t]
             out += [lambda b, m, a, c=c, j=j: a[j] == read(m, c) for c in cells if 8 * c[1] == t]
@@ -2134,17 +2845,69 @@ def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, ow
         return ([lambda b, m, a, i=i, v=v: b[i] == v for i, v in enumerate(bv) if older(v, k)]
                 + [lambda b, m, a, j=j, v=v: a[j] == v for j, v in enumerate(av) if older(v, k)])
 
+    def carried_products(k: int, bl, al) -> list:
+        """The guesses that a parameter of AFTER is a product BEFORE makes of one of its own in loop k and of a
+        value from before it (the pass "strength")."""
+        out = []
+        for i, p in enumerate(bl.params):
+            for x, y in b_mod.prods:
+                for u, v, first in ((x, y, True), (y, x, False)):  # written in BEFORE's order, so that the two look alike
+                    if z3.eq(z3.simplify(u), z3.simplify(p)) and older(v, k):
+                        new = [lambda b, m, a, i=i, j=j, v=v, first=first: a[j] == (b[i] * v if first else v * b[i])
+                               for j, q in enumerate(al.params) if q.size() == p.size() and (j >= len(bl.params) or not few)]
+                        products.extend(new)
+                        out += new
+        return out
+
+    def bounds_of(k: int, params: list) -> list:
+        """The guesses that a value BEFORE carries round loop k, or leaves it with, stays below something older."""
+        def from_before(x) -> bool:
+            vs = z3util.get_vars(x)
+            return bool(vs) and all(z3.is_bv(v) and older(v, k) for v in vs)
+
+        tops, out = {}, []
+        for pair in b_mod.cmps:
+            x, y = (z3.simplify(v) for v in pair)
+            for x, y in ((x, y), (y, x)):
+                if x.get_id() not in tops and len(tops) < 16 and from_before(x) and not from_before(y) and not z3.is_bv_value(y):
+                    tops[x.get_id()] = x
+        for i, p in enumerate(params):
+            for x in tops.values():
+                if x.size() == p.size() and p.size() > 8:
+                    out += [lambda b, m, a, i=i, x=x: z3.ULE(b[i], x), lambda b, m, a, i=i, x=x: z3.ULT(b[i], x)]
+        return out
+
+    products: list = []
+
+    def by_cases(e, depth: int = 6) -> bool:
+        """Whether e holds by multiplying out, (i + 1) * n = i * n + n, on each side of the conditions in it."""
+        e = z3.simplify(e, som=True)
+        if z3.is_true(e) or z3.is_false(e) or depth == 0:
+            return z3.is_true(e)
+        todo, seen = [e], set()
+        while todo:
+            t = todo.pop(0)
+            if z3.is_app_of(t, z3.Z3_OP_ITE):
+                return all(by_cases(z3.substitute(e, (t.arg(0), z3.BoolVal(side))), depth - 1) for side in (True, False))
+            if t.get_id() not in seen:
+                seen.add(t.get_id())
+                todo += t.children()
+        return False
+
     sizes = lambda vals: [v.size() for v in vals]
     heads, tails = [], []
     for k, (bl, al) in enumerate(zip(b_mod.loops, a_mod.loops)):
-        heads.append(shapes(sizes(bl.params), sizes(al.params), bl, al, bl.mem))
-        tails.append({lv: shapes(sizes(v), sizes(al.results[lv][1]), None, None, bl.mem) + left_with(k, lv)
+        heads.append(shapes(sizes(bl.params), sizes(al.params), bl, al, bl.mem) + (carried_products(k, bl, al) if len(al.params) > len(bl.params) else [])
+                     + (bounds_of(k, bl.params) if ordered else []))
+        tails.append({lv: shapes(sizes(v), sizes(al.results[lv][1]), None, None, bl.mem) + left_with(k, lv) + (bounds_of(k, v) if ordered else [])
                       for lv, (_, v) in bl.results.items() if lv in al.results})
 
     def settle(assumed: list, when, guesses: list, b: list, mem, a: list, n: tuple[int, int]) -> bool:
         """Drops the guesses that are not proved of this state. Whether any was."""
         full = (len(b), len(a)) == n
         claims = [(g, g(b, mem, a) if full else z3.BoolVal(False)) for g in guesses]
+        plainly = [g for g, c in claims if any(g is p for p in products) and by_cases(clear(c))]
+        claims = [(g, c) for g, c in claims if not any(g is p for p in plainly)]
         dropped = False
         while claims:
             res, one = ask(assumed, when, z3.Not(z3.And(*(c for _, c in claims))))
@@ -2157,7 +2920,7 @@ def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, ow
             if len(keep) == len(claims):
                 keep = []
             claims, dropped = keep, True
-        guesses[:] = [g for g, _ in claims]
+        guesses[:] = [g for g in guesses if any(g is p for p in plainly) or any(g is h for h, _ in claims)]
         return dropped
 
     def walk(prove) -> bool | str:
@@ -2318,8 +3081,13 @@ def verify_func(b_mod: Module, a_mod: Module, fname: str, timeout_ms: int, relat
                     return [bl.act != al.act, z3.And(bl.act, mem_differs(shared, bl.mem, al.mem))]
                 return [z3.And(bl.act, z3.Or(*runs_differ(bl.after, al.after, shared, values=False)))]
 
-            for blur in (True, False):
-                why = relate_loops(b_mod, a_mod, solver, fixed, to_prove, [r for r in b_slots if r not in a_slots], timeout_ms, blur)
+            own = [r for r in b_slots if r not in a_slots]
+            grown = not own and any(len(al.params) > len(bl.params) for bl, al in zip(b_mod.loops, a_mod.loops))
+            fewer = not own and count_ops_in_nodes(af.body, "trapif") < count_ops_in_nodes(bf.body, "trapif")
+            tries = [*([(True, True, True), (False, True, True)] if fewer else []), *([(True, True), (False, True)] if grown else []),
+                     (True, False), (False, False)]
+            for how in tries:
+                why = relate_loops(b_mod, a_mod, solver, fixed, to_prove, own, timeout_ms, *how)
                 if why is None:
                     break
             return why is None, f"{fname}: " + (why or "ok (loop relation, inductive step unsat)")
@@ -2372,10 +3140,21 @@ def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeou
     """Each function against its namesake. Where the calls of a recursion are followed to a different depth in the
     two (its members copied into each other), it is tried again with every call to a function that is on a cycle in
     AFTER left as an event: two such events are the same call, by the very equality shown for each function of that
-    name (induction on the depth of the calls), so all of them must hold. What `one_value` finds is left out of both
-    first, unless `bare`."""
+    name (induction on the depth of the calls), so all of them must hold. Where a function in AFTER has more calls of
+    itself, it is tried with those in BEFORE followed one level, then two: a call is what the body does, so BEFORE
+    says the same so written, and the calls left are events by the same induction. What `one_value` finds is left out
+    of both first, unless `bare`."""
+    def selfs(mod: Module, fn: str) -> int:
+        def count(nodes: list[Node]) -> int:
+            return sum((nd.op == "call" and nd.sym == fn) + sum(count(b) for b in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)))
+                       for nd in nodes)
+        return count(mod.funcs[fn].body) if fn in mod.funcs else 0
+
     for fn in [] if bare else [*b_mod.funcs.values(), *a_mod.funcs.values()]:
         one_value(fn)
+    for mod in [] if bare else [b_mod, a_mod]:
+        for fn in mod.funcs.values():
+            undone(fn, mod, timeout_ms)
     if sum(count_ops_in_nodes(f.body, "loop") for f in b_mod.funcs.values()) > sum(count_ops_in_nodes(f.body, "loop") for f in a_mod.funcs.values()):
         for mod in (b_mod, a_mod):
             for fn in mod.funcs.values():
@@ -2392,6 +3171,12 @@ def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeou
                 if not got[fn][0] and a_mod.loops and len(a_mod.loops) == len(b_mod.loops):
                     again = verify_func(b_mod, a_mod, fn, timeout_ms, related=True)
                     got[fn] = again if again[0] else (False, f"{got[fn][1]}; related: {again[1]}")
+                for deep in (1, 2) if cut and selfs(a_mod, fn) > selfs(b_mod, fn) > 0 else ():
+                    if not got[fn][0]:
+                        b_mod.unfold, b_mod.prune, a_mod.prune = {fn: deep}, True, True
+                        again = verify_func(b_mod, a_mod, fn, timeout_ms)
+                        got[fn] = again if again[0] else (False, f"{got[fn][1]}; {deep} level(s) deep: {again[1]}")
+                        b_mod.unfold, b_mod.prune, a_mod.prune = {}, False, False
         if not cut and all(ok for ok, _ in got.values()):
             break
     b_mod.cut = a_mod.cut = set()
@@ -3769,6 +4554,69 @@ func @f(%p: ptr, %q: ptr, %x: i32, $s) -> (i32, st) {
   %c: i32 = add %a, %a
   return %c, $2
 }""")
+    rec = """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, st) {
+  %one: i64 = const 1
+  %d: i1 = icmp.ule %x, %one
+  if %d {
+    return %x, $s
+  } else {
+    yield
+  }
+  %a: i64 = sub %x, %one
+  %u: i64, $t = call @f(%a, $s)
+  %r: i64 = add %u, %x
+  return %r, $t
+}"""
+    rec_in = """gir 1 ptrbits=64
+func @f(%x: i64, $s) -> (i64, st) {
+  %one: i64 = const 1
+  %d: i1 = icmp.ule %x, %one
+  if %d {
+    return %x, $s
+  } else {
+    yield
+  }
+  %a: i64 = sub %x, %one
+  %u: i64, $t = block {
+    %e: i1 = icmp.ule %a, %one
+    if %e {
+      exit 1, %a, $s
+    } else {
+      yield
+    }
+    %b: i64 = sub %a, %one
+    %v: i64, $v = call @f(%b, $s)
+    %v2: i64, $w = call @f(%b, $v)
+    %q: i64 = add %v, %a
+    yield %q, $w
+  }
+  %r: i64 = add %u, %x
+  return %r, $t
+}"""
+    rec2 = rec.replace("  %r: i64 = add %u, %x\n  return %r, $t", "  %u2: i64, $u = call @f(%a, $t)\n  %r: i64 = add %u, %u2\n  return %r, $u")
+    rec2_in = rec_in.replace("  %r: i64 = add %u, %x\n  return %r, $t", "  %u2: i64, $u = call @f(%a, $t)\n  %r: i64 = add %u, %u2\n  return %r, $u")
+    rec2_in = rec2_in.replace("add %v, %a", "add %v, %v2")
+    half = rec2_in  # the first call followed, the second left: neither all of one level nor none
+    whole = rec2_in.replace("  %u2: i64, $u = call @f(%a, $t)\n", """  %u2: i64, $u = block {
+    %e2: i1 = icmp.ule %a, %one
+    if %e2 {
+      exit 1, %a, $t
+    } else {
+      yield
+    }
+    %b2: i64 = sub %a, %one
+    %w1: i64, $w1 = call @f(%b2, $t)
+    %w2: i64, $w2 = call @f(%b2, $w1)
+    %q2: i64 = add %w1, %w2
+    yield %q2, $w2
+  }
+""")
+    positives.append(("a function copied into itself", rec2, whole))
+    negatives.append(("a function copied into itself in part", rec2, half))
+    negatives.append(("a function copied into itself, a call more", rec, rec_in))
+    negatives.append(("a function copied into itself with another argument", rec2, whole.replace("sub %a, %one\n    %w1", "sub %x, %one\n    %w1")))
+    negatives.append(("a function copied into itself, one result of its end", rec2, whole.replace("exit 1, %a, $t", "exit 1, %x, $t")))
     positives.append(("a store of a disjoint class", *[t.replace("CC", "2") for t in disjoint_case]))
     negatives.append(("a store of a class nothing is said of", *[t.replace("CC", "3") for t in disjoint_case]))
     negatives.append(("a claim only the output makes", disjoint_case[0].replace("disjoint 1 2 cert=5\n", "").replace("CC", "2"), disjoint_case[1].replace("CC", "2")))
@@ -4272,9 +5120,38 @@ func @f(%n: i64, %m: i64, $s) -> (i64, st) {
     negatives.append(("a loop's two ways out exchanged", wrapped, bare.replace("exit 2, %n", "exit 9, %n").replace("exit 1, %m", "exit 2, %m").replace("exit 9, %n", "exit 1, %n")))
     negatives.append(("a loop's farther way out taken for the nearer", wrapped, bare.replace("exit 2, %n", "exit 1, %n")))
 
-    pairs = [(b, a, timeout_ms) for _, b, a in positives + negatives] + [(b, a, timeout_ms, True) for _, b, a in one_ways]
+    product = """gir 1 ptrbits=64
+func @f(%n: i32, %k: i32, %q: i32, $s) -> (i32, st) {
+  %z: i32 = const 0
+  %o: i32 = const 1
+  %m0: i32 = mul %k, %q
+  %r: i32, $e = loop (%i: i32 = %q, %a: i32 = %z, MORE$l = $s) {
+    %go: i1 = icmp.uge %i, %n
+    if %go {
+      exit 1, %a, $l
+    } else {
+      yield
+    }
+    PRODUCT
+    %b: i32 = xor %a, %m
+    %j: i32 = add %i, %o
+    next %j, %b, NEXT$l
+  }
+  return %r, $e
+}"""
+    summed = product.replace("MORE", "%m: i32 = %m0, ").replace("PRODUCT", "%m2: i32 = add %m, %k").replace("NEXT", "%m2, ")
+    product = product.replace("MORE", "").replace("PRODUCT", "%m: i32 = mul %k, %i").replace("NEXT", "")
+    positives.append(("a product with the counter carried as a sum", product, summed))
+    negatives.append(("a product carried from another beginning", product, summed.replace("%m: i32 = %m0", "%m: i32 = %z")))
+    negatives.append(("a product that grows by something else", product, summed.replace("add %m, %k", "add %m, %n")))
+    negatives.append(("a product carried one round ahead", product, summed.replace("xor %a, %m\n", "xor %a, %m2\n")))
+
+    # what must be shown gets time enough for a busy machine; what must be refused is refused without an answer too
+    ample = max(timeout_ms, 60000)
+    pairs = [(b, a, ample) for _, b, a in positives] + [(b, a, timeout_ms) for _, b, a in negatives] + [(b, a, ample, True) for _, b, a in one_ways]
     with concurrent.futures.ProcessPoolExecutor(min(5, os.cpu_count() or 1)) as pool:
-        rules = pool.submit(prove_rules, timeout_ms)
+        rules = pool.submit(prove_rules, ample)
+        ahead = pool.submit(ahead_selftest, timeout_ms)
         got = list(pool.map(verify_texts, pairs))
     for (name, _, _), (ok, msg) in zip(positives, got):
         if not ok:
@@ -4322,11 +5199,334 @@ func @f(%c: i1, $s) -> (st) {
         if check_drops(bm_c, am_c_bad, text)[0]:
             return False, f"selftest FAIL check-certs accepted {text!r} for one check gone"
 
+    if why := ahead.result():
+        return False, f"selftest FAIL {why}"
+    if why := gone_selftest(ample):
+        return False, f"selftest FAIL {why}"
+
     rok, rmsg = rules.result()
     if not rok:
         return False, f"selftest FAIL {rmsg}"
 
     return True, f"gir_tv: selftest ok ({len(positives)} positive, {len(negatives)} negative, 7 cert checks, {rmsg})"
+
+
+def gone_selftest(timeout_ms: int) -> str | None:
+    """check-gone on programs of which each check is left out by itself: `+` where it can fire and has to be missed,
+    `-` where it cannot. None, or what went wrong."""
+    head = """gir 1 ptrbits=64
+trap 1 "one" exit=1
+func @f(%x: i64, %y: i64, %z: i64, %p: ptr, $s0) -> (st) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %two: i64 = const 2
+  %lt: i1 = icmp.ult %x, %y
+"""
+    check = "  %c{n}: i1 = icmp.{p} {a}, {b}\n  $s{n} = trapif %c{n}, $s{m} code=1\n"
+
+    def checks(*cs: str) -> str:
+        return "".join(check.format(n=n, m=n - 1, a=c.split()[0], p=c.split()[1], b=c.split()[2]) for n, c in enumerate(cs, 1))
+
+    def loop(grows: str, begin: str, asks: str) -> str:
+        """A stack pointer %q that grows by `grows` where it is below %y, and is asked `asks` below that."""
+        return f"""  $s1 = loop (%i: i64 = %zero, %q: i64 = {begin}, $l = $s0) {{
+    %h: i1 = icmp.uge %i, %x
+    if %h {{
+      exit 1, $l
+    }} else {{
+      yield
+    }}
+    %n: i64, $m = block {{
+      %w: i1 = icmp.ult %q, %y
+      if %w {{
+        %u: i64 = add %q, {grows}
+        exit 1, %u, $l
+      }} else {{
+        yield
+      }}
+      %c1: i1 = icmp.ugt %q, {asks}
+      $k = trapif %c1, $l code=1
+      yield %zero, $k
+    }}
+    %j: i64 = add %i, %one
+    next %j, %n, $m
+  }}
+"""
+
+    cases = [
+        ("below what is at most", checks("%x uge %y", "%y ugt %z", "%x uge %z"), "++-"),
+        ("at most what is at most", checks("%x ugt %y", "%y ugt %z", "%x uge %z"), "+++"),
+        ("in the then arm", "  $s1 = if %lt {\n    %c: i1 = icmp.uge %x, %y\n    $a = trapif %c, $s0 code=1\n    yield $a\n  } else {\n    yield $s0\n  }\n", "-"),
+        ("in the else arm", "  $s1 = if %lt {\n    yield $s0\n  } else {\n    %c: i1 = icmp.uge %x, %y\n    $a = trapif %c, $s0 code=1\n    yield $a\n  }\n", "+"),
+        ("behind an if with one way out", "  $s1 = if %lt {\n    yield $s0\n  } else {\n    return $s0\n  }\n" + checks("%z eq %z", "%x uge %y").split("\n", 2)[2], "-"),
+        ("behind an if with two", "  $s1 = if %lt {\n    yield $s0\n  } else {\n    yield $s0\n  }\n" + checks("%z eq %z", "%x uge %y").split("\n", 2)[2], "+"),
+        ("a fact", "  fact %x lo=2 hi=9 cert=1\n" + checks("%x ult %two"), "-"),
+        ("a fact that is too weak", "  fact %x lo=1 hi=9 cert=1\n" + checks("%x ult %two"), "+"),
+        ("a fact past the end", "  fact %x lo=-2 hi=9 cert=1\n" + checks("%x ugt %y"), "+"),
+        ("a remainder", "  %b: i64 = or %y, %one\n  %r: i64 = rem.u.nt %x, %b\n" + checks("%r uge %b"), "-"),
+        ("a remainder and one more", "  %b: i64 = or %y, %one\n  %r: i64 = rem.u.nt %x, %b\n  %t: i64 = add %r, %one\n" + checks("%t uge %b"), "+"),
+        ("a sum that went round", "  %t: i64 = add %x, %one\n" + checks("%t ult %x"), "+"),
+        ("a sum that did not", checks("%x uge %y") + "  %t: i64 = add %x, %one\n" + "  %c2: i1 = icmp.ult %t, %x\n  $s2 = trapif %c2, $s1 code=1\n", "+-"),
+        ("the overflow of a sum", checks("%x uge %y") + "  %t: i64, %c2: i1 = addo.u %x, %one\n  $s2 = trapif %c2, $s1 code=1\n", "+-"),
+        ("the overflow of a sum with two", checks("%x uge %y") + "  %t: i64, %c2: i1 = addo.u %x, %two\n  $s2 = trapif %c2, $s1 code=1\n", "++"),
+        ("a product with a constant", "  fact %x lo=0 hi=0x7fffffffffffffff cert=1\n  %t: i64, %c1: i1 = mulo.u %x, %two\n  $s1 = trapif %c1, $s0 code=1\n", "-"),
+        ("a product with a constant, one too far", "  fact %x lo=0 hi=0x8000000000000000 cert=1\n  %t: i64, %c1: i1 = mulo.u %x, %two\n  $s1 = trapif %c1, $s0 code=1\n", "+"),
+        ("a product", "  fact %x lo=0 hi=0xffffffff cert=1\n  fact %y lo=0 hi=0xffffffff cert=1\n  %t: i64, %c1: i1 = mulo.u %x, %y\n  $s1 = trapif %c1, $s0 code=1\n", "-"),
+        ("a product, one too far", "  fact %x lo=0 hi=0x100000000 cert=1\n  fact %y lo=0 hi=0x100000000 cert=1\n  %t: i64, %c1: i1 = mulo.u %x, %y\n  $s1 = trapif %c1, $s0 code=1\n", "+"),
+        ("what is read twice", "  %a: i64, $a = load %p, $s0 align=8\n  %c0: i1 = icmp.uge %a, %y\n  $b = trapif %c0, $a code=1\n  %b: i64, $c = load %p, $b align=8\n  %c1: i1 = icmp.uge %b, %y\n  $s1 = trapif %c1, $c code=1\n", "++"),
+        ("a stack that stays below its end", loop("%one", "%zero", "%y"), "-"),
+        ("a stack that grows by two", loop("%two", "%zero", "%y"), "+"),
+        ("a stack that begins anywhere", loop("%one", "%z", "%y"), "+"),
+        ("a stack that is asked more", loop("%one", "%zero", "%x"), "+"),
+    ]
+    for what, body, want in cases:
+        last = max(re.findall(r"^  (\$s\d+) = ", body, re.M), key=lambda v: int(v[2:]))
+        text = head + body + f"  return {last}\n}}\n"
+        found = list(re.finditer(r"^ *(\$\w+) = trapif %\w+, (\$\w+) code=1\n", text, re.M))
+        if len(found) != len(want):
+            return f"the case {what!r} has {len(found)} checks"
+        for m, w in zip(found, want):
+            less = text[:m.start()] + re.sub(re.escape(m[1]) + r"\b", lambda _: m[2], text[m.end():])
+            ok, msg = check_gone(parse_gir(text), parse_gir(less), timeout_ms)
+            if ok != (w == "-"):
+                return f"check-gone {'accepted' if ok else 'rejected'} {what!r}: {msg}"
+    # a remainder left out, and one made by a comparison: `-` where the number is below, `=` where it is at most, `+` neither
+    ring = loop("%one", "%zero", "%y").replace("icmp.uge %i, %x", "icmp.uge %i, %z").replace("%n: i64, $m = block {", "%t: i64 = add %q, %one\n    %r: i64 = rem.u.nt %t, %x\n    %n: i64, $m = block {").replace("next %j, %n", "next %j, %r")
+    for what, body, want in [
+        ("x below", checks("%x uge %y") + "  %r: i64 = rem.u.nt %x, %y\n", "-"),
+        ("x at most", checks("%x ugt %y") + "  %r: i64 = rem.u.nt %x, %y\n", "="),
+        ("x at most a number that may be 0", checks("%x ugt %y") + "  %r: i64, $s2 = rem.u %x, %y, $s1\n", "+"),
+        ("x at most a number that is not 0", checks("%x ugt %y", "%y eq %zero") + "  %r: i64, $s3 = rem.u %x, %y, $s2\n", "="),
+        ("any x", "  $s1 = trapif %lt, $s0 code=1\n  %r: i64 = rem.u.nt %x, %y\n", "+"),
+        ("a place in a ring", "  %e: i1 = icmp.eq %x, %zero\n  $s0 = trapif %e, $s code=1\n" + ring, "="),
+        ("a place in a ring, two on", "  %e: i1 = icmp.eq %x, %zero\n  $s0 = trapif %e, $s code=1\n" + ring.replace("%t: i64 = add %q, %one", "%t: i64 = add %q, %two"), "+"),
+    ]:
+        last = max(re.findall(r"(\$s\d+) = ", body), key=lambda v: int(v[2:]))
+        text = head + body + f"  $w = store %p, {'%x' if 'loop' in body else '%r'}, {last} align=8\n" + "  return $w\n}\n"
+        if body.startswith("  %e"):
+            text = text.replace("%p: ptr, $s0)", "%p: ptr, $s)")
+        m = re.search(r"^ *%r: i64(?:, (\$\w+))? = rem\.u(?:\.nt)? (%\w+), (%\w+)(?:, (\$\w+))?\n", text, re.M)
+        rest = re.sub(re.escape(m[1]) + r"\b", lambda _: m[4], text[m.end() :]) if m[1] else text[m.end() :]
+        plain = text[: m.start()] + re.sub(r"%r\b", m[2], rest)
+        made = text[: m.start()] + f"  %r0: i1 = icmp.eq {m[2]}, {m[3]}\n  %r1: i64 = const 0\n  %r: i64 = select %r0, %r1, {m[2]}\n" + rest
+        for less, right in ((plain, want == "-"), (made, want in "-=")):
+            ok, msg = check_gone(parse_gir(text), parse_gir(less), timeout_ms)
+            if ok != right:
+                return f"check-gone {'accepted' if ok else 'rejected'} a remainder of {what}: {msg}"
+        if check_gone(parse_gir(text), parse_gir(made.replace("%r1: i64 = const 0", "%r1: i64 = const 1")), timeout_ms)[0]:
+            return f"check-gone accepted a remainder of {what} that is 1 at the end"
+    # nothing but checks may be missing or different
+    text = head + "  $a = store %p, %x, $s0 align=8\n" + checks("%x ugt %x").replace("$s0", "$a") + "  return $s1\n}\n"
+    less = text.replace("  $s1 = trapif %c1, $a code=1\n", "").replace("return $s1", "return $a")
+    if not check_gone(parse_gir(text), parse_gir(less), timeout_ms)[0]:
+        return "check-gone rejected a check that is never 1"
+    for other in (less.replace("store %p, %x", "store %p, %y"), less.replace("const 2", "const 3"), less.replace("$a = store %p, %x, $s0 align=8\n", "").replace("return $a", "return $s0"),
+                  less.replace("  return", "  $b = store %p, %y, $a align=8\n  return").replace("return $a", "return $b"), less.replace("align=8", "align=4")):
+        if check_gone(parse_gir(text), parse_gir(other), timeout_ms)[0]:
+            return f"check-gone accepted another program: {other}"
+    return None
+
+
+def ahead_selftest(timeout_ms: int) -> str | None:
+    """undone on rounds done ahead of a loop: taken out where they are right, and not after one thing in them is
+    changed. None, or what went wrong."""
+    head = """gir 1 ptrbits=64
+trap 1 "one" exit=1
+func @f(%d: ptr, %a: ptr, %n: i64, %len: i64, %k: i8, %g0: i64, $s) -> (i64, i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %k16: i64 = const 16
+  %m16: i64 = const -16
+  %c0: i1 = icmp.ult %n, %len
+  %least: i64 = select %c0, %n, %len
+  %many: i1 = icmp.uge %least, %k16
+  %m: i64 = and %least, %m16
+  %de: ptr = ptradd %d, %m
+  %ae: ptr = ptradd %a, %m
+  %c1: i1 = icmp.ule %de, %a
+  %c2: i1 = icmp.ule %ae, %d
+  %c3: i1 = or %c1, %c2
+  %go: i1 = and %many, %c3
+"""
+    lanes = """  %b: i64, %g1: i64, $b = if %go {
+    %sp: v16xi8 = splat %k
+    %no: v2xi64 = splat %z
+    %nob: v16xi8 = bitcast %no
+    %all: v16xi8, $o = loop (%o: i64 = %z, %x: v16xi8 = %nob, $p = $s) {
+      %pa: ptr = ptradd %a, %o
+      %va: v16xi8, $p1 = load %pa, $p align=1
+      %vx: v16xi8 = xor %va, %sp
+      %pd: ptr = ptradd %d, %o
+      $p2 = store %pd, %vx, $p1 align=1
+      %x2: v16xi8 = xor %x, %va
+      %o2: i64 = add %o, %k16
+      %e: i1 = icmp.uge %o2, %m
+      if %e {
+        exit 1, %x2, $p2
+      } else {
+        yield
+      }
+      next %o2, %x2, $p2
+    }
+    %w: v2xi64 = bitcast %all
+    %w0: i64 = extract %w lane=0
+    %w1: i64 = extract %w lane=1
+    %f0: i64 = xor %w0, %w1
+    %h32: i64 = const 32
+    %h16: i64 = const 16
+    %h8: i64 = const 8
+    %t0: i64 = shr.u %f0, %h32
+    %f1: i64 = xor %f0, %t0
+    %t1: i64 = shr.u %f1, %h16
+    %f2: i64 = xor %f1, %t1
+    %t2: i64 = shr.u %f2, %h8
+    %f3: i64 = xor %f2, %t2
+    %f4: i8 = trunc %f3
+    %f5: i64 = zext %f4
+    %g2: i64 = xor %g0, %f5
+    yield %m, %g2, $o
+  } else {
+    yield %z, %g0, $s
+  }
+"""
+    copy = """  %b: i64, %g1: i64, $b = if %go {
+    $o = memcpy %d, %a, %least, $s
+    yield %least, %g0, $o
+  } else {
+    yield %z, %g0, $s
+  }
+"""
+    tail = """  %r: i64, %h: i64, $r = loop (%i: i64 = %b, %g: i64 = %g1, $l = $b) {
+    %q: i1 = icmp.uge %i, %n
+    if %q {
+      exit 1, %i, %g, $l
+    } else {
+      yield
+    }
+    %t: i1 = icmp.uge %i, %len
+    $t = trapif %t, $l code=1
+    %qa: ptr = ptradd %a, %i
+    %v: i8, $l1 = load %qa, $t align=1
+    %y: i8 = xor %v, %k
+    %qd: ptr = ptradd %d, %i
+    $l2 = store %qd, %y, $l1 align=1
+    %v6: i64 = zext %v
+    %gn: i64 = xor %g, %v6
+    %j: i64 = add %i, %one
+    next %j, %gn, $l2
+  }
+  return %r, %h, $r
+}
+"""
+    plain = tail.replace("    %y: i8 = xor %v, %k\n", "").replace("store %qd, %y", "store %qd, %v").replace("next %j, %gn", "next %j, %g")
+    # rows that begin at a difference, and rounds that are the least of what is left behind each beginning
+    behind = """gir 1 ptrbits=64
+trap 1 "one" exit=1
+func @f(%d: ptr, %dn: i64, %a: ptr, %an: i64, %n: i64, %k: i64, %from: i64, $s) -> (st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %k16: i64 = const 16
+  %to: i64 = sub %n, %k
+  %c0: i1 = icmp.ult %to, %dn
+  %r0: i64 = sub %dn, %to
+  %left: i64 = select %c0, %r0, %z
+  %c1: i1 = icmp.ult %from, %an
+  %r1: i64 = sub %an, %from
+  %has: i64 = select %c1, %r1, %z
+  %c2: i1 = icmp.ult %has, %k
+  %m0: i64 = select %c2, %has, %k
+  %c3: i1 = icmp.ult %left, %m0
+  %m: i64 = select %c3, %left, %m0
+  %many: i1 = icmp.uge %m, %k16
+  %p: ptr = ptradd %d, %to
+  %pe: ptr = ptradd %p, %m
+  %q: ptr = ptradd %a, %from
+  %qe: ptr = ptradd %q, %m
+  %c4: i1 = icmp.ule %pe, %q
+  %c5: i1 = icmp.ule %qe, %p
+  %c6: i1 = or %c4, %c5
+  %go: i1 = and %many, %c6
+  %b: i64, $b = if %go {
+    $o = memcpy %p, %q, %m, $s
+    yield %m, $o
+  } else {
+    yield %z, $s
+  }
+  $r = loop (%i: i64 = %b, $l = $b) {
+    %e: i1 = icmp.uge %i, %k
+    if %e {
+      exit 1, $l
+    } else {
+      yield
+    }
+    %x: i64, %xo: i1 = addo.u %to, %i
+    $t0 = trapif %xo, $l code=1
+    %y: i64, %yo: i1 = addo.u %from, %i
+    $t1 = trapif %yo, $t0 code=1
+    %yn: i1 = icmp.uge %y, %an
+    $t2 = trapif %yn, $t1 code=1
+    %qa: ptr = ptradd %a, %y
+    %v: i8, $l1 = load %qa, $t2 align=1
+    %xn: i1 = icmp.uge %x, %dn
+    $t3 = trapif %xn, $l1 code=1
+    %qd: ptr = ptradd %d, %x
+    $l2 = store %qd, %v, $t3 align=1
+    %j: i64 = add %i, %one
+    next %j, $l2
+  }
+  return $r
+}
+"""
+    far = head.replace("%m: i64 = and %least, %m16", "%m: i64 = or %least, %z")
+    wrong = {
+        "rounds the check stops": (head + lanes + tail, "select %c0, %n, %len", "select %c0, %n, %n"),
+        "a number of rounds that is no multiple of 16": (head + lanes + tail, "and %least, %m16", "or %least, %z"),
+        "none of 16 rounds": (head + lanes + tail, "icmp.uge %least, %k16", "icmp.uge %least, %one"),
+        "rows that overlap": (head + lanes + tail, "and %many, %c3", "and %many, %many"),
+        "rows that overlap one way": (head + lanes + tail, "or %c1, %c2", "or %c1, %many"),
+        "rows apart by less": (head + lanes + tail, "ptradd %d, %m\n", "ptradd %d, %k16\n"),
+        "another operation": (head + lanes + tail, "v16xi8 = xor %va, %sp", "v16xi8 = or %va, %sp"),
+        "another number": (head + lanes + tail, "splat %k\n", "splat %f9\n"),
+        "more alignment": (head + lanes + tail, "load %pa, $p align=1", "load %pa, $p align=16"),
+        "another place": (head + lanes + tail, "ptradd %d, %o", "ptradd %a, %o"),
+        "a round of lanes too few": (head + lanes + tail, "%e: i1 = icmp.uge", "%e: i1 = icmp.ule"),
+        "8 bytes on": (head + lanes + tail, "add %o, %k16", "add %o, %len"),
+        "half of what was gathered": (head + lanes + tail, "xor %w0, %w1", "or %w0, %w0"),
+        "gathered with another operation": (head + lanes + tail, "xor %x, %va", "add %x, %va"),
+        "gathered from 1 on": (head + lanes + tail, "%no: v2xi64 = splat %z\n", "%no: i128 = const 1\n"),
+        "what was there forgotten": (head + lanes + tail, "xor %g0, %f5", "or %f5, %z"),
+        "one round less told": (head + lanes + tail, "yield %m, %g2", "yield %k16, %g2"),
+        "a state from before": (head + lanes + tail, "%g2, $o\n", "%g2, $s\n"),
+        "what the if gave asked for after": (head + lanes + tail, "return %r, %h", "return %b, %h"),
+        "a copy of what is changed": (far + copy + tail, "", ""),
+        "a copy of overlapping rows": (far + copy + plain, "and %many, %c3", "and %many, %many"),
+        "a copy the other way": (far + copy + plain, "memcpy %d, %a", "memcpy %a, %d"),
+        "a copy one byte short": (far + copy + plain, "memcpy %d, %a, %least", "memcpy %d, %a, %k16"),
+        "rounds past what is left of a row": (behind, "select %c3, %left, %m0", "select %c3, %m0, %m0"),
+        "what is left of a row off by one": (behind, "sub %dn, %to", "sub %dn, %one"),
+    }
+
+    # a sum that is there again gets a name, and what could be so before still can
+    a, b, i = z3.BitVecs("a b i", 64)
+    for fs, so in (([z3.UGE(i + a - b, 5), z3.ULE(a - b, 3), i == 2, a == 9], z3.sat), ([z3.UGE(i + b - a, 5), z3.ULE(b - a, 3), i == 2, b == 4], z3.sat),
+                   ([z3.UGE(i + a - b, 5), z3.ULE(a - b, 3), i == 1], z3.unsat)):
+        s, named = z3.Solver(), sums_named(fs)
+        s.add(*named)
+        if s.check() != so or not any("sum!" in str(f) for f in named):
+            return "a sum named is not what it was"
+    def taken(text: str, ms: int = timeout_ms) -> int:
+        mod = parse_gir(text)
+        return undone(mod.funcs["@f"], mod, ms)
+    for what, text in (("lanes", head + lanes + tail), ("a copy", far + copy + plain), ("a copy between ends of rows", behind)):
+        if taken(text, max(timeout_ms, 60000)) != 1:  # ample: a busy machine is no counterexample
+            return f"{what} ahead of a loop not shown"
+    for what, (text, old, new) in wrong.items():
+        if old and text.count(old) != 1:
+            return f"the case {what!r} does not apply"
+        text = text.replace(old, new) if old else text
+        if taken(text.replace("%f9", "%k9").replace("  %z: i64 = const 0\n", "  %z: i64 = const 0\n  %k9: i8 = const 9\n", 1)):
+            return f"rounds ahead of a loop accepted with {what}"
+    return None
 
 
 def main() -> int:
@@ -4348,6 +5548,12 @@ def main() -> int:
     p_cert.add_argument("before")
     p_cert.add_argument("after")
     p_cert.add_argument("--drops", help="the file lowend opt --no-pass inline --drops wrote")
+
+    p_gone = sub.add_parser("check-gone")
+    p_gone.add_argument("before")
+    p_gone.add_argument("after")
+    p_gone.add_argument("--timeout-ms", type=int, default=5000)
+    p_gone.add_argument("--require-z3", action="store_true")
 
     p_self = sub.add_parser("selftest")
     p_self.add_argument("--timeout-ms", type=int, default=5000)
@@ -4372,6 +5578,16 @@ def main() -> int:
 
     if args.cmd == "check-rules":
         ok, msg = prove_rules(args.timeout_ms)
+        print(msg)
+        return 0 if ok else 1
+
+    if args.cmd == "check-gone":
+        try:
+            pair = [parse_gir(open(f, encoding="utf-8").read()) for f in (args.before, args.after)]
+        except (OSError, GirParseError) as exc:
+            print(f"gir_tv: {exc}", file=sys.stderr)
+            return 2
+        ok, msg = check_gone(*pair, args.timeout_ms)
         print(msg)
         return 0 if ok else 1
 

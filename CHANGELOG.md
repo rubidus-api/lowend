@@ -7,16 +7,48 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
+Faster code, traps that name the function, and a public tree without made files.
+
 ### Added
 - A trap says the function as well: `trap 1: integer overflow at main.src:42 in f`. In `.gir`, `!0:42 @g` gives a line
   that comes from another function than the one it stands in; `lowend opt` writes it for what it copied out of `@g`.
 - Two optimisations: a loop that writes one byte over and over becomes `memset` (`fill`), and a sum that only the ways out
   of a region ask for is made on those ways (`late`).
+- Two more: `x + 1` under a condition in an innermost loop is made without a branch (`count`), and a product with the loop's
+  counter becomes a sum carried round the loop (`strength`).
+- x86-64: a comparison's 0 or 1 is added or subtracted with `adc` or `sbb`; of the two operands of an instruction that
+  overwrites one, the one no longer needed is taken, or `lea` when both are.
+- Checks go that the order of values decides (`order`): `v < n` and `n <= len`, so `v < len`; a stack that grows only below
+  its end; a sum that cannot overflow. `--drops` names them.
+- One value held against several constants is asked at once (`sets`): one comparison for a run of numbers, a comparison and
+  a table of bits for what lies within 64. The way that only leaves the function, and the one taken when two values are
+  equal, are put out of the line of the code.
+- What an innermost loop does to rows of integers is done 16 bytes at a time ahead of it, or by `memcpy`, where the rows lie
+  apart (`lanes`): `+ - & | ^`, and what is gathered with `| ^ &` or added up. The loop itself does the rest and traps as before.
+- A value that has no register of its own is taken from the register it still is in, not read back from the stack; what nobody
+  reads is not stored.
+- Overflow is told only where something asks for it: `addo`, `subo` and `mulo` whose second result is not used become `add`,
+  `sub` and `mul`, and the same one is not made twice on a way. A constant goes into the instruction.
+- In an innermost loop one of two values made before is taken by a comparison without a branch (`count`).
+- A check of several things asks each by itself (`apart`): a comparison and a jump each, instead of bits joined and asked again.
+- The next place in a ring, `(i + 1) % n` with `i < n`, takes a comparison instead of a division (`order`).
+- x86-64: an address made before an `if` is folded, scale and all, into what its arms read and write.
+- Two optimisations no longer undo each other's work until the rounds run out; 32 rounds at most, not 16.
+- `--no-places` (`no_places` in the C API) leaves files, lines and functions out of what is written, for smaller programs.
+- An icon, on the home pages, the book and the architecture page.
 
 ### Changed
+- **Breaking:** the record `__lw_trap` is given has a new form ([the C API](docs/manual/api.md) says it): messages and names are
+  stored once and records point to them. A `__lw_trap` of your own that reads the record must be written anew, and
+  code made by this version needs this version's runtime. What a trap prints is the same.
 - `loads` reuses a value that every way out of a block or a loop has read or written; `skip` follows the answer of a
   comparison that is given as 0 or 1 and asked about at once; `inline` copies a function called from one place up to 150
-  operations, and treats the body of a recursive function as a loop.
+  operations, and treats the body of a recursive function as a loop. A small function that calls itself two or three times
+  is copied into itself, so that most of its calls disappear.
+- The repository and the ZIP no longer hold the pages, fonts and PDFs that are made from the source. They are on
+  [the site](https://rubidus-api.github.io/lowend/), and the PDFs beside the ZIP of a release.
 
 ## [0.1.0] - 2026-12-27
 

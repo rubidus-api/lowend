@@ -142,7 +142,9 @@ for c in configs[0:1] + [c for c in configs if c[0] == "aarch64"][0:1] + [c for 
 
 # ---- whole programs ---------------------------------------------------------------------------------
 many = [("i8", "-1"), ("f64", "0x1.8p+0"), ("i128", "-5"), ("i64", "7"), ("f32", "-inf"), ("i1", "1"), ("i32", "70000")] * 3
-progs = write("progs.gir", "gir 1 ptrbits=64\ntrap 1 \"no, \\\"that\\\"\" exit=9\ntrap 2 \"\" exit=300\n"
+# Lines of every length up to the last one, two files, a function's own name and another's, a reason used twice.
+PLACES = [(1, "!0:1"), (1, "!0:9"), (2, "!0:10"), (1, "!1:99 @other"), (2, "!1:100 @\"a b\""), (1, "!0:4294967295"), (1, "")]
+progs = write("progs.gir", "gir 1 ptrbits=64\ntrap 1 \"no, \\\"that\\\"\" exit=9\ntrap 2 \"\" exit=300\nfile 0 \"dir/a.low\"\nfile 1 \"b\"\n"
               "extern @puts(ptr, st) -> (i32, st)\nextern @printf(ptr, st) -> (i32, st)\n"
               "data @text x\"68656c6c6f00\" align=1\n"
               f"\nfunc @many({', '.join(f'%a{k}: {t}' for k, (t, _) in enumerate(many))}, $s) -> ({', '.join(t for t, _ in many)}, st) {{\n"
@@ -151,6 +153,9 @@ progs = write("progs.gir", "gir 1 ptrbits=64\ntrap 1 \"no, \\\"that\\\"\" exit=9
               "\nfunc @none($s) -> (st) {\n  return $s\n}\n"
               "\nfunc @stop(%c: i1, $s) -> (i64, st) {\n  $a = trapif %c, $s code=1\n  %v: i64 = const 5\n  return %v, $a\n}\n"
               "\nfunc @two($s) -> (st) {\n  trap $s code=2\n}\n"
+              "\nfunc @placed(%k: i64, $s) -> (i64, st) {\n" + "".join(
+                  f"  %c{k}: i64 = const {k}\n  %e{k}: i1 = icmp.eq %k, %c{k}\n  $a{k} = trapif %e{k}, {f'$a{k - 1}' if k else '$s'} code={code} {place}\n"
+                  for k, (code, place) in enumerate(PLACES)) + f"  %z: i64, $z = div.s %k, %k, $a{len(PLACES) - 1} !1:10\n  return %z, $z\n}}\n"
               "\nfunc @div(%a: i32, %b: i32, $s) -> (i32, st) {\n  %q: i32, $a = div.s %a, %b, $s\n  return %q, $a\n}\n"
               "\nfunc @noisy(%c: i1, $s) -> (st) {\n  %t: ptr = symaddr @text\n  %n: i32, $a = call @printf(%t, $s)\n  $b = trapif %c, $a code=1\n  return $b\n}\n"
               "\nfunc @clamp(%a: i128, %x: f64, %c: i1) -> (i128, f64, i1) {\n  %z: i128 = const 0\n  %m: i128 = const 1000\n  %lo: i1 = icmp.slt %a, %z\n"
@@ -183,6 +188,9 @@ def programs(cfg):
     same("stop", "0")
     same("stop", "1")
     same("two")
+    for k in range(-1, len(PLACES) + 1):
+        same("placed", str(k))
+    same("placed", "0")
     same("div", "7", "0")
     same("div", "-7", "2")
     exe, r = build(cfg, progs, "p_noisy", "noisy")

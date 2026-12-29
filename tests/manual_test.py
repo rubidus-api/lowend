@@ -4,10 +4,11 @@
   1. every ```gir block verifies, compiles at -O0 and -O1, and gives what its `; run: @f ARGS => RESULT`
      lines say (`exit N` for a trap), in the interpreter and built; one with `; build: ARGS => OUTPUT` is built and run, as are docs/manual/*.gir;
   2. gir.md names every operation of src/g_ops.inc, and tool.md every pass and every command;
-  3. relative links lead to files;
+  3. relative links lead to files, and to none that public.manifest leaves out;
   4. README.md and README.ko.md show the same code, links to files and version, which is lowend.h's.
 Usage: manual_test.py LOWEND
 """
+import os
 import pathlib
 import re
 import subprocess
@@ -17,6 +18,8 @@ import tempfile
 tool = sys.argv[1]
 pages = sorted(pathlib.Path("docs/manual").glob("*.md")) + [p for p in map(pathlib.Path, ("README.md", "README.ko.md")) if p.exists()]
 bad = blocks = runs = links = 0
+manifest = pathlib.Path("public.manifest")
+left_out = manifest.read_text().split("[exclude]")[1].split("[")[0].split() if manifest.exists() else []
 
 
 def say(msg):
@@ -74,8 +77,11 @@ with tempfile.TemporaryDirectory() as tmp:
                     say(f"{where}: {call} built gives {got}, not {want}")
         for to in re.findall(r"\]\(([^)#:]+)\)", text):
             links += 1
-            if not (p.parent / to).exists() and pathlib.Path("docs/architecture.html").exists():
+            file = os.path.normpath(p.parent / to)
+            if not os.path.exists(file) and os.path.exists("LICENSE"):  # the copies tests make have less
                 say(f"{p}: no file {to}")
+            if any(file == x or x.endswith("/") and (file + "/").startswith(x) for x in left_out):
+                say(f"{p}: {to} is not in the public tree: link to the site")
 
 words = set(re.findall(r"[a-z][a-z0-9.]*", " ".join(re.findall(r"`([^`\n]+)`", pathlib.Path("docs/manual/gir.md").read_text()))))
 ops = re.findall(r'^G_(?:OP\(\w+,\s*|YIELD\()"([a-z0-9.]+)"', pathlib.Path("src/g_ops.inc").read_text(), re.M)

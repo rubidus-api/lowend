@@ -10,7 +10,8 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 fail=0
 
 # MUTANTS=2/4 runs every fourth mutant from the second on, so that several runs can share the work.
-part=${MUTANTS:-1/1}; turn=0
+# APPLY=1 builds and runs nothing: it says in a minute which mutants no longer fit the source.
+part=${MUTANTS:-1/1}; turn=0; apply=${APPLY:-}
 is_mine() { [ $(($1 % ${part#*/})) = $((${part%/*} % ${part#*/})) ]; }
 mine() { turn=$((turn + 1)); is_mine $turn; }
 
@@ -20,12 +21,12 @@ mine() { turn=$((turn + 1)); is_mine $turn; }
 mkdir "$tmp/base"
 for p in Makefile README.md README.ko.md include src tests vendor; do cp -R "$p" "$tmp/base/"; done
 mkdir "$tmp/base/docs" && cp -R docs/manual "$tmp/base/docs/"
-(cd "$tmp/base" && make -s -j4 build-core build-native build-mini CC="$cc" >"$tmp/log" 2>&1) || {
+[ -n "$apply" ] || (cd "$tmp/base" && make -s -j4 build-core build-native build-mini CC="$cc" >"$tmp/log" 2>&1) || {
     echo 'mutants: FAIL  the unbroken copy did not build'; tail -n 20 "$tmp/log"; exit 1; }
 
 # A check that fails on the unbroken copy would "catch" every mutant: one of the runs that share the work
 # sees that each passes there.
-if is_mine 1; then
+if [ -z "$apply" ] && is_mine 1; then
     cp -Rp "$tmp/base" "$tmp/whole"
     for step in test-core test-native test-mini; do
         (cd "$tmp/whole" && make -s -j6 "$step" CC="$cc" >"$tmp/log" 2>&1) || {
@@ -37,9 +38,18 @@ if is_mine 1; then
 fi
 
 fresh() {
+    if [ -n "$apply" ] && [ -d "$tmp/t" ]; then # only what the last one changed is put back
+        diff -rq "$tmp/base" "$tmp/t" | while read -r w a b c _; do
+            if [ "$w" = Only ]; then rm -rf "${b%:}/$c"; else cp -p "$a" "$c"; fi
+        done
+        return
+    fi
     rm -rf "$tmp/t"
-    if is_mine $((turn + 1)); then cp -Rp "$tmp/base" "$tmp/t"; return; fi
+    if [ -n "$apply" ] || is_mine $((turn + 1)); then cp -Rp "$tmp/base" "$tmp/t"; return; fi
     mkdir "$tmp/t"; for p in Makefile README.md README.ko.md include src tests vendor docs; do cp -Rp "$tmp/base/$p" "$tmp/t/"; done
+}
+applied() { # <label>: the mutant changed something
+    if diff -rq "$tmp/base" "$tmp/t" >/dev/null; then printf 'mutants: FAIL  did not change anything: %s\n' "$1"; fail=1; fi
 }
 settle() {
     for p in Makefile include src tests vendor; do diff -rq "$tmp/base/$p" "$tmp/t/$p" || :; done >"$tmp/changed"
@@ -47,7 +57,7 @@ settle() {
 }
 build_target() { # <test target> -> <build-only target>
     case "$1" in
-    test-core | test-core-units) printf 'build-core\n' ;;
+    test-core | test-core-units | test-core-proofs | test-core-tools) printf 'build-core\n' ;;
     test-api | test-rt-*) printf 'build-core\n' ;;
     test-none-mem-* | test-none-args) printf 'build/lowend\n' ;;
     test-none-gen-*) printf 'build-native\n' ;;
@@ -61,8 +71,9 @@ build_target() { # <test target> -> <build-only target>
 }
 expect_fail() { # <label> <make target>
     mine || return 0
-    settle
     bt=$(build_target "$2") || { fail=1; return; }
+    [ -z "$apply" ] || { applied "$1"; return 0; }
+    settle
     if ! (cd "$tmp/t" && make -s -j4 "$bt" CC="$cc" >"$tmp/log" 2>&1); then
         printf 'mutants: FAIL  %s did not build\n' "$1"
         tail -n 20 "$tmp/log"
@@ -73,9 +84,18 @@ expect_fail() { # <label> <make target>
     caught=0
     for step in $steps; do
         # a mutant may never end: no process gets more than 5 minutes of the CPU
-        (ulimit -S -t 300; cd "$tmp/t" && LOWEND_FIRST_FAILURE=1 make -s -j3 "$step" CC="$cc" >"$tmp/log" 2>&1) || { caught=1; break; }
+        (ulimit -S -t 300; cd "$tmp/t" && LOWEND_FIRST_FAILURE=1 make -s -j3 "$step" CC="$cc" >"$tmp/log" 2>&1) && continue
+        caught=1
+        # a proof that ran out of time says nothing of the mutant: once more, and then the next step
+        if grep -m1 -E 'FAIL' "$tmp/log" | grep -qE 'unknown: timeout|no answer in time'; then
+            (ulimit -S -t 300; cd "$tmp/t" && LOWEND_FIRST_FAILURE=1 make -s -j3 "$step" CC="$cc" >"$tmp/log" 2>&1) && { caught=0; continue; }
+            grep -m1 -E 'FAIL' "$tmp/log" | grep -qE 'unknown: timeout|no answer in time' && caught=2
+        fi
+        break
     done
-    if [ $caught = 0 ]; then
+    if [ $caught = 2 ]; then
+        printf 'mutants: FAIL  %s: only a proof out of time, twice\n' "$1"; fail=1
+    elif [ $caught = 0 ]; then
         printf 'mutants: FAIL  %s was not caught\n' "$1"; fail=1
     else
         # what caught it, so that a failure that has nothing to do with the mutant is seen
@@ -84,8 +104,21 @@ expect_fail() { # <label> <make target>
             "$(grep -m1 -E 'FAIL|CHECK failed|rror:|timed out|refuses|[1-9][0-9]* (differ|failures)' "$tmp/log" | cut -c1-160)"
     fi
 }
+exact_mutant() { # <label> <file> <old, exact> <new> <target>
+    fresh
+    python3 - "$tmp/t/$2" "$3" "$4" <<'P' || { printf 'mutants: FAIL  did not apply: %s\n' "$1"; fail=1; }
+import sys
+f, old, new = sys.argv[1:]
+s = open(f, encoding="utf-8").read()
+if s.count(old) != 1:
+    sys.exit(1)
+open(f, "w", encoding="utf-8").write(s.replace(old, new))
+P
+    expect_fail "$1" "$5"
+}
 expect_build_fail() { # <label> <make build target>
     mine || return 0
+    [ -z "$apply" ] || { applied "$1"; return 0; }
     settle
     if (cd "$tmp/t" && make -s "$2" CC="$cc" >"$tmp/log" 2>&1); then
         printf 'mutants: FAIL  %s built (expected a build failure)\n' "$1"; fail=1
@@ -313,7 +346,8 @@ fi
 # The allocation checker stands between the allocator and the text: with parallel moves
 # broken, lowend asm refuses @swap's allocation, and says so.
 fresh; sed -i 's|            if (!read) pick = k;|            if (!read \|\| true) pick = k;|' "$tmp/t/src/m_moves.c"
-if (cd "$tmp/t" && make -s build/lowend CC="$cc" >"$tmp/log" 2>&1 && ! build/lowend asm tests/golden/native.gir >/dev/null 2>"$tmp/err") &&
+if [ -n "$apply" ]; then applied "a broken allocation"
+elif (cd "$tmp/t" && make -s build/lowend CC="$cc" >"$tmp/log" 2>&1 && ! build/lowend asm tests/golden/native.gir >/dev/null 2>"$tmp/err") &&
     grep -q '@swap: not compiled: the allocation checker refused' "$tmp/err"; then
     printf 'mutants: ok    a broken allocation stopped by the checker before lowend writes text\n'
 else
@@ -441,9 +475,22 @@ expect_fail "an unsigned char argument to an extern passed sign-extended" test-x
 
 # Traps: records shared by code alone (the place lost), a cold block for every check, cold
 # blocks no longer cold after allocation.
-fresh; sed -i 's#        if (r->hash == h \&\& ms->nbytes == t.len \&\& memcmp(ms->bytes, t.data, t.len) == 0) return R->at\[i\] - 1;#        if (memcmp(ms->bytes, t.data, 4) == 0) return R->at[i] - 1;#; s#(size_t k = 0; k < t.len; k++) h = (h#(size_t k = 0; k < 4; k++) h = (h#' "$tmp/t/src/l_common.c"
-grep -qF 'if (memcmp(ms->bytes, t.data, 4) == 0) return R->at[i] - 1;' "$tmp/t/src/l_common.c" && grep -qF 'k < 4; k++) h = (h' "$tmp/t/src/l_common.c" || { echo 'mutants: FAIL  record mutant did not apply'; fail=1; }
-expect_fail "trap records shared by the trap's code alone, the place lost" test-x64
+fresh; sed -i 's#h = (h ^ d\[k\].to) \* 16777619u;#h += 0;#; s#ms->dist\[k\].at == d\[k\].at \&\& ms->dist\[k\].to == d\[k\].to;#ms->dist[k].at == d[k].at;#' "$tmp/t/src/l_common.c"
+grep -qF 'h += 0;' "$tmp/t/src/l_common.c" && grep -qF 'same = ms->dist[k].at == d[k].at;' "$tmp/t/src/l_common.c" || { echo 'mutants: FAIL  record mutant did not apply'; fail=1; }
+expect_fail "trap records shared by the line alone, the reason and the names lost" test-x64
+exact_mutant "trap records shared whatever the line" src/l_common.c 'put32(rec + 8, li->line);' 'put32(rec + 8, 1);' test-x64
+exact_mutant "reasons and names of trap records stored again" src/l_common.c 'if (same) return' 'if (same && nd) return' test-x64
+exact_mutant "a trap record without its function" src/l_common.c 'if (fn && !failed(x))' 'if (false && fn)' test-x64
+exact_mutant "a trap record whose names no text holds" src/l_asm.c 'w->rec[ms->dist[d].to] = true;' 'w->rec[ms->dist[d].to] |= d == 0;' test-x64
+exact_mutant "distances in a trap record from another record" src/l_asm.c 'g_putn(out, ms->name, ms->len);
+            g_put(out, "\n");' 'g_putn(out, to->name, to->len);
+            g_put(out, "\n");' test-x64
+exact_mutant "runtime: a distance read without its sign" src/rt/trap.gir '  %far: i32, $a = load %p, $s align=4
+  %d: i64 = sext %far' '  %far: i32, $a = load %p, $s align=4
+  %d: i64 = zext %far' test-core
+exact_mutant "runtime: a line without its first digit" src/rt/trap.gir '    %done: i1 = icmp.eq %q, %zero' '    %done: i1 = icmp.ult %q, %ten' test-core
+exact_mutant "runtime: a place looked for where there is none" src/rt/trap.gir '%placed: i1 = icmp.ne %file, %none' '%placed: i1 = icmp.ne %len, %none' test-core
+exact_mutant "--no-places: the places left in" src/api.c 'if (o->no_places) g_mod_no_places(m);' '' test-core
 fresh; sed -i 's#    if (r->func == x->f->sym) cold = r->cold;##' "$tmp/t/src/l_common.c"
 grep -qF 'cold = r->cold;' "$tmp/t/src/l_common.c" && { echo 'mutants: FAIL  cold-sharing mutant did not apply'; fail=1; }
 expect_fail "a cold block for every trap check, none shared" test-x64
@@ -699,7 +746,7 @@ rules=$(sed -n '/^#define G_VRULES/,/^$/s/^    X(\([A-Z_0-9]*\), *".*/\1/p' src/
 cp "$tmp/t/src/g_verify.c" "$tmp/g_verify.c"
 nrules=0; missed=0
 for r in $rules; do
-    nrules=$((nrules + 1)); mine || continue
+    nrules=$((nrules + 1)); mine && [ -z "$apply" ] || continue
     { printf '#define G_VERIFY_OFF G_VR_%s\n' "$r"; cat "$tmp/g_verify.c"; } >"$tmp/t/src/g_verify.c"
     if ! (cd "$tmp/t" && make -s build/tests/verify_test CC="$cc" >"$tmp/log" 2>&1); then
         printf 'mutants: FAIL  the verifier without rule %s did not build\n' "$r"
@@ -713,7 +760,7 @@ for r in $rules; do
 done
 if [ "$nrules" -lt 30 ]; then
     printf 'mutants: FAIL  found only %s verifier rules\n' "$nrules"; fail=1
-elif [ "$missed" -eq 0 ]; then
+elif [ "$missed" -eq 0 ] && [ -z "$apply" ]; then
     printf 'mutants: ok    each of the %s verifier rules turned off caught (part %s)\n' "$nrules" "$part"
 fi
 
@@ -723,7 +770,7 @@ mrules=$(sed -n '/^#define M_VRULES/,/^$/s/^    X(\([A-Z_0-9]*\), *".*/\1/p' src
 cp "$tmp/t/src/m_verify.c" "$tmp/m_verify.c"
 nmrules=0; mmissed=0
 for r in $mrules; do
-    nmrules=$((nmrules + 1)); mine || continue
+    nmrules=$((nmrules + 1)); mine && [ -z "$apply" ] || continue
     { printf '#define M_VERIFY_OFF M_VR_%s\n' "$r"; cat "$tmp/m_verify.c"; } >"$tmp/t/src/m_verify.c"
     if ! (cd "$tmp/t" && make -s build/tests/mir_test CC="$cc" >"$tmp/log" 2>&1); then
         printf 'mutants: FAIL  the M-IR verifier without rule %s did not build\n' "$r"
@@ -737,7 +784,7 @@ for r in $mrules; do
 done
 if [ "$nmrules" -lt 12 ]; then
     printf 'mutants: FAIL  found only %s M-IR verifier rules\n' "$nmrules"; fail=1
-elif [ "$mmissed" -eq 0 ]; then
+elif [ "$mmissed" -eq 0 ] && [ -z "$apply" ]; then
     printf 'mutants: ok    each of the %s M-IR verifier rules turned off caught (part %s)\n' "$nmrules" "$part"
 fi
 
@@ -746,8 +793,8 @@ fresh; sed -i 's#return !fi->self \&\& #return #' "$tmp/t/src/g_pass_inline.c"
 grep -qF 'return !g_mod_sym(m, (g_sym){sym})->pabi' "$tmp/t/src/g_pass_inline.c" || { echo 'mutants: FAIL  inline policy mutant did not apply'; fail=1; }
 expect_fail "inline copying a function that calls itself" test-core
 
-fresh; sed -i 's#while (break_cycles(\&x)) {}#(void)break_cycles;#' "$tmp/t/src/g_pass_inline.c"
-grep -qF '(void)break_cycles;' "$tmp/t/src/g_pass_inline.c" || { echo 'mutants: FAIL  inline cycle mutant did not apply'; fail=1; }
+fresh; sed -i 's#while (break_cycles(\&x, false)) {}#(void)0;#' "$tmp/t/src/g_pass_inline.c"
+grep -qF '(void)0;' "$tmp/t/src/g_pass_inline.c" || { echo 'mutants: FAIL  inline cycle mutant did not apply'; fail=1; }
 expect_fail "inline not breaking cycles of calls" test-core
 
 fresh; sed -i 's#!fi->self \&\& !g_mod_sym(m, (g_sym){sym})->pabi#(g_mod_sym(m, (g_sym){sym})->kind == G_SK_FUNC) \&\& !fi->self#' "$tmp/t/src/g_pass_inline.c"
@@ -766,8 +813,8 @@ fresh; sed -i 's#depth + 1 + f->depth <= G_MAX_DEPTH#depth + 1 + f->depth <= 2 *
 grep -qF '<= 2 * G_MAX_DEPTH' "$tmp/t/src/g_pass_inline.c" || { echo 'mutants: FAIL  inline depth limit mutant did not apply'; fail=1; }
 expect_fail "inline nesting regions past the limit" test-core
 
-fresh; sed -i 's#if (p->settled \&\& round_changed) continue;##' "$tmp/t/src/g_pass.c"
-! grep -qF 'p->settled &&' "$tmp/t/src/g_pass.c" || { echo 'mutants: FAIL  inline settled mutant did not apply'; fail=1; }
+fresh; sed -i 's#: p->settled \&\& unsettled) continue;#: p->settled \&\& unsettled \&\& false) continue;#' "$tmp/t/src/g_pass.c"
+grep -qF 'unsettled && false' "$tmp/t/src/g_pass.c" || { echo 'mutants: FAIL  inline settled mutant did not apply'; fail=1; }
 expect_fail "g_pass running inline before the other passes settle" test-core
 
 # B7: unused functions left out.
@@ -902,22 +949,21 @@ fresh; sed -i '/^    mod.trace.append(("event", len(mod.events)))$/d' "$tmp/t/te
 expect_fail "the validator not comparing events where loops are related" test-core
 
 # Lanes: each mutant is right for numbers of one lane and wrong for some lanes.
-exact_mutant() { # <label> <file> <old, exact> <new> <target>
-    fresh
-    python3 - "$tmp/t/$2" "$3" "$4" <<'P' || { printf 'mutants: FAIL  did not apply: %s\n' "$1"; fail=1; }
-import sys
-f, old, new = sys.argv[1:]
-s = open(f, encoding="utf-8").read()
-if s.count(old) != 1:
-    sys.exit(1)
-open(f, "w", encoding="utf-8").write(s.replace(old, new))
-P
-    expect_fail "$1" "$5"
-}
 exact_mutant "a product of 64-bit lanes with one cross product twice" src/l_x64.c 'uint32_t p2 = V(PMULUDQ, a, bh);' 'uint32_t p2 = V(PMULUDQ, ah, b); (void)bh;' test-core
 exact_mutant "lanes compared unsigned as if signed" src/l_x64.c '        a = V(PXOR, a, k);' '        (void)k;' test-core
 exact_mutant "64-bit lanes compared by their high halves alone" src/l_x64.c 'uint32_t r = V(POR, ed, g);' 'uint32_t r = g; (void)ed;' test-core
 exact_mutant "an unordered comparison of lanes that says no to a NaN" src/l_x64.c '[G_FCMP_ULT] = {NLE, true}' '[G_FCMP_ULT] = {LT, false}' test-core
+exact_mutant "scan: what a jump passes taken for the parameter before the block" src/m_scan.c 'if (to != M_NONE && !param_at(x, to) &&' 'if (to != M_NONE && (!param_at(x, to) || true) &&' test-isel
+exact_mutant "scan: a register still has its value after a call" src/m_scan.c 'if (clob >> r & 1) x->holds[r] = M_NONE;' '(void)clob;' test-isel
+exact_mutant "scan: a register still has its value after another is made in it" src/m_scan.c 'o->reg < 64) x->holds[o->reg] = v;' 'o->reg < 64 && v != M_NONE) x->holds[o->reg] = v;' test-isel
+exact_mutant "scan: a value read where the instruction first puts another" src/m_scan.c 'keep(x, &p, avoid | fixed);' 'keep(x, &p, 0);' test-isel
+exact_mutant "scan: a value overwritten where it was read a moment before" src/m_scan.c 'over |= 1ull << loads[j].dst.index;' 'over |= 0;' test-isel
+exact_mutant "scan: registers as one of two ways into a block leaves them" src/m_scan.c 'pred[o->reg] = pred[o->reg] == MANY ? b : M_NONE;' 'pred[o->reg] = b;' test-isel
+exact_mutant "scan: a value read later not put away" src/m_scan.c 'read[m_func_mem(g, o->reg)->slot] = true;' 'read[m_func_mem(g, o->reg)->slot] = b == 0;' test-isel
+exact_mutant "scan: a parameter nobody reads not passed" src/m_scan.c 'read[s] = x->param[s];' 'read[s] = false;' test-x64
+exact_mutant "scan: every value read back from the stack" src/m_scan.c 'if (x->holds[r] == v && !(avoid' 'if (x->holds[r] == v && v == M_NONE && !(avoid' test-core-tools
+exact_mutant "scan: what nobody reads put away" src/m_scan.c 'if (out && puts && !read[' 'if (out && puts && false && !read[' test-core-tools
+exact_mutant "scan: a register taken that is wanted next" src/m_scan.c 'if (n > far) best = r, far = n;' 'if (n > far && best == 64) best = r, far = n;' test-core-tools
 exact_mutant "half of a lane value read back from its spill slot" src/m_scan.c 'pre[k].dst, pre[k].src, pre[k].wide ? 16 : 8)' 'pre[k].dst, pre[k].src, 8)' test-core
 exact_mutant "half of a lane value kept while a cycle of moves is broken" src/m_moves.c 'one(m, f, b, pk, c.dst, wide, scratch)' 'one(m, f, b, pk, c.dst, false, scratch)' test-core
 exact_mutant "an allocation checker that takes half a lane value for the whole" src/m_check.c 'width < 16 && w < c->vwords' 'false && width && w < c->vwords' test-core
@@ -1093,7 +1139,7 @@ exact_mutant "debug: a function without a line at its entry" src/l_asm.c 'if ((p
 exact_mutant "debug: a local function said to be global" src/l_asm.c '!w->exported || w->exported[s] ? "\t.byte 3' '!w->exported || !w->exported[s] || true ? "\t.byte 3' test-core
 exact_mutant "debug: the unit named after the second file" src/l_asm.c 'if (w->fileno[k] == 1) put_string' 'if (w->fileno[k] == w->nfiles) put_string' test-core
 exact_mutant "an assembler for another machine taken" src/o_tool.c 'strlen(mc->gnu_target)) != 0 || mc->mingw' 'strlen(mc->gnu_target)) > 1000 || mc->mingw' test-core
-exact_mutant "the options of an older caller refused" src/api.c 'if (given->size < sizeof *o && given->size != offsetof(lowend_options, target)) {' 'if (given->size < sizeof *o) {' test-api
+exact_mutant "the options of an older caller refused" src/api.c 'given->size != offsetof(lowend_options, target) &&' 'true &&' test-api
 exact_mutant "a target lowend does not know taken for the default" src/api.c '? l_a64_backend() : nullptr;' '? l_a64_backend() : l_x64_backend();' test-api
 exact_mutant "merge: a value made inside the region asked for outside it" src/g_pass_merge.c 'if (!within(m, node(m, owner(m, v))->rgn, home(m, one[v]))) continue;' '(void)within; (void)owner; (void)home;' test-core
 exact_mutant "merge: two values given taken for the last of them" src/g_pass_merge.c '*w = *w == G_NONE ? v : (uint32_t)MANY;' '*w = v;' test-core
@@ -1110,6 +1156,22 @@ exact_mutant "skip: both answers of a comparison given as 1" src/g_pass_skip.c '
 exact_mutant "loads: known after a block though one way out does not know it" src/g_pass_mem.c 'if (!k) o->k[i].live = false;' 'if (!k) (void)0;' test-core-units
 exact_mutant "loads: the last way out taken for all" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!ld_before(x, k.val, o->start)) {' test-core-units
 exact_mutant "loads: a value made inside a block asked for after it" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!same) {' test-core-units
+exact_mutant "lanes: rows that lie over each other" src/g_pass_lanes.c 'two(x, G_OR, low, high, G_TY_I1)' 'two(x, G_OR, two(x, G_OR, low, high, G_TY_I1), go, G_TY_I1)' test-core-units
+exact_mutant "lanes: rounds that are no multiple of 16 bytes" src/g_pass_lanes.c 'num(x, G_TY_I64, 0ull - per)' 'num(x, G_TY_I64, 0ull - 1)' test-core-units
+exact_mutant "lanes: fewer than 16 bytes" src/g_pass_lanes.c 'go = asks(x, G_ICMP_UGE, m, num(x, G_TY_I64, per));' 'go = asks(x, G_ICMP_UGE, m, num(x, G_TY_I64, 1));' test-core-units
+exact_mutant "lanes: one round more than there are" src/g_pass_lanes.c 'if (r->until == TO_B && r->past) n' 'if (r->until == TO_B) n' test-core-units
+exact_mutant "lanes: a condition that does not change not asked" src/g_pass_lanes.c '        if (!r[k].still) continue;
+        const g_val c = first' '        if (!r[k].still || !x->copies) continue;
+        const g_val c = first' test-core-units
+exact_mutant "lanes: bytes added up in a wider number" src/g_pass_lanes.c 'return (p->op == G_OR || p->op == G_XOR) && z' 'return (p->op == G_OR || p->op == G_XOR || p->op == G_ADD) && z' test-core-units
+exact_mutant "lanes: numbers gathered with their signs" src/g_pass_lanes.c 'z->op == G_ZEXT && bits_of' '(z->op == G_ZEXT || z->op == G_SEXT) && bits_of' test-core-units
+exact_mutant "lanes: what was gathered ahead forgotten" src/g_pass_lanes.c 'x->begin[k] = g_node_result(dst, q, j++);' 'j++;' test-core-units
+exact_mutant "lanes: lanes stored as if aligned" src/g_pass_lanes.c '3, &s, 1, 1, &io)' '3, &s, 1, x->bytes, &io)' test-core-units
+exact_mutant "lanes: a row over itself one byte on" src/g_pass_lanes.c 'if (base_of(x, w->at) == base_of(' 'if (k > ROWS && base_of(x, w->at) == base_of(' test-core-units
+exact_mutant "lanes: a memcpy that calls itself" src/g_pass_lanes.c '&& g_mod_sym(m, own)->kind == G_SK_FUNC;' '&& g_mod_sym(m, own)->kind == G_SK_FUNC && !m;' test-core-units
+exact_mutant "lanes: a counter that falls taken for one that grows" src/g_pass_lanes.c 'g_val n = r->falls ? two' 'g_val n = r->falls && !r ? two' test-core-units
+exact_mutant "lanes: volatile rows" src/g_pass_lanes.c 'if (ni->flags & G_NF_VOLATILE || x->nrows == ROWS)' 'if (x->nrows == ROWS)' test-core-units
+exact_mutant "lanes: a sum that passes 2^64 at the first number" src/g_pass_lanes.c 'r->flip) to = b = two(x, G_XOR, b, all, G_TY_I64);' 'r->flip) to = b = all;' test-core-units
 exact_mutant "fill: up to and with the last" src/g_pass_fill.c 'if (p == G_ICMP_ULT || p == G_ICMP_NE)' 'if (p == G_ICMP_ULT || p == G_ICMP_ULE || p == G_ICMP_NE)' test-core-units
 exact_mutant "fill: from any number on" src/g_pass_fill.c '|| k != 0) return false;' ') return false;' test-core-units
 exact_mutant "fill: bytes that differ" src/g_pass_fill.c 'if ((k >> 8 * b & 0xFF) != x->byte) return false;' '(void)b;' test-core-units
@@ -1117,6 +1179,135 @@ exact_mutant "fill: as many bytes as rounds" src/g_pass_fill.c '    if (x->shift
 exact_mutant "fill: a memset that calls itself" src/g_pass_fill.c 'g_mod_sym(m, own)->kind == G_SK_FUNC) return G_OK;' 'g_mod_sym(m, own)->kind == G_SK_FUNC) (void)0;' test-core-units
 exact_mutant "inline: a call whose function has its address taken held for the only one" src/g_pass_inline.c 'if (op == G_SYMADDR && x) x->fn[ni->aux].taken = true;' '' test-core-units
 exact_mutant "inline: slots brought into a recursion" src/g_pass_inline.c 'if (into->again && f->slots) return' 'if (false) return' test-core-units
+exact_mutant "inline: a function copied into itself, the copies' values in one table" src/g_pass_inline.c 'c.map = x->self_map[selfs - 1], c.selfs' 'c.map = x->self_map[0], c.selfs' test-core-units
+exact_mutant "inline: a function copied into itself over and over" src/g_pass_inline.c 'f->selfs > SELF_CALLS || ' '' test-core-units
+exact_mutant "inline: a function with slots copied into itself" src/g_pass_inline.c 'f->self_tail || f->slots ||' 'f->self_tail ||' test-core-units
+exact_mutant "inline: a tail call of itself made a call that needs stack" src/g_pass_inline.c 'f->self_tail || f->slots' 'f->slots' test-core-units
+exact_mutant "inline: a function copied into itself with the values it was called with" src/g_pass_inline.c 'c.map[at(&c, body.params + k)] = args[k];' 'c.map[at(&c, body.params + k)] = selfs ? x->vmap[body.params + k] : args[k];' test-core-units
+exact_mutant "validator: calls of itself followed to any depth" tests/gir_tv.py '0 < stack.count(callee.name) <= mod.unfold.get(callee.name, 0)' '0 < stack.count(callee.name) <= 3' test-core-proofs
+exact_mutant "validator: calls left out though they may be made" tests/gir_tv.py 'mod.prune and never(act)' 'mod.prune' test-core-proofs
+exact_mutant "two: a value that lives on overwritten without need" src/l_x64_two.c 'if (!m_live_at(l, b, after) && (a_on ||' 'if (m_live_at(l, b, after) && (a_on ||' test-core-tools
+exact_mutant "two: a difference taken the other way round" src/l_x64_two.c 'if (two && !sub) {' 'if (two) {' test-isel
+exact_mutant "two: a constant subtracted by adding it" src/l_x64_two.c 'sub ? -o[2].imm : o[2].imm' 'o[2].imm' test-isel
+exact_mutant "two: a sum of narrow values and flags made without the flags" src/l_x64_two.c 'if (!a_on || in->nops != 3 || in->width < 4 ||' 'if (!a_on || in->width < 4 ||' test-isel
+exact_mutant "carry: not equal held for equal" src/l_x64.c '*not = d->sub == G_ICMP_NE || d->sub == G_ICMP_UGE' '*not = d->sub == G_ICMP_UGE' test-isel
+exact_mutant "carry: above taken for not below" src/l_x64.c '        ++*k;
+        *not = !*not;' '        *not = !*not;' test-isel
+exact_mutant "carry: above without the operands exchanged" src/l_x64.c '        uint32_t t = *a;
+        *a = *b;
+        *b = t;' '        ;' test-isel
+exact_mutant "carry: above the largest constant" src/l_x64.c '*k < 0 || *k >= INT32_MAX' '*k < 0' test-isel
+exact_mutant "carry: the bit added where it is subtracted" src/l_x64.c 'sub == not ? T_X64_ADC : T_X64_SBB' '!not ? T_X64_ADC : T_X64_SBB' test-isel
+exact_mutant "count: another value given besides" src/g_pass_count.c 'if (*which != G_NONE || (sum' 'if ((sum' test-core-units
+exact_mutant "count: any sum of the arm" src/g_pass_count.c '(a != si->res || b != g_mod_arg(m, si, 0))' '(a != si->res)' test-core-units
+exact_mutant "count: any constant taken for one" src/g_pass_count.c 'return c->lo == 1 && c->hi == 0;' 'return c->hi == 0;' test-core-units
+exact_mutant "count: two ways out to two places" src/g_pass_count.c 'e->aux != y->aux + 1' 'false' test-core-units
+exact_mutant "count: any bit taken for a comparison" src/g_pass_count.c 'return d->op == G_ICMP && (!carry' 'return (!carry' test-core-units
+exact_mutant "count: a sum by a comparison the carry does not hold" src/g_pass_count.c '(!carry || d->sub' '(carry || !carry || d->sub' test-core-units
+exact_mutant "count: one of two bits chosen" src/g_pass_count.c '|| ty == G_TY_I1 || ty == G_TY_I128) return false;' '|| ty == G_TY_I128) return false;' test-core-units
+exact_mutant "count: the other of two values" src/g_pass_count.c 'vmap[v], vmap[g_mod_arg(src, y, which)]}' 'vmap[g_mod_arg(src, y, which)], vmap[v]}' test-core-units
+exact_mutant "count: the way out of the value chosen one region short" src/g_pass_count.c 'g_b_exit(b, ni->aux, a, ni->nargs)' 'g_b_exit(b, 0, a, ni->nargs)' test-core-units
+exact_mutant "overflow: not told though asked for" src/g_pass_aegraph.c 'if (!x->asked[ni->res + 1]) {' 'if (!x->asked[ni->res]) {' test-core-units
+exact_mutant "overflow: a difference either way round" src/g_pass_aegraph.c 'if (without_overflow((g_op)ni->op) != G_SUB && k.args' 'if (k.args' test-core-units
+exact_mutant "overflow: a sum the other way round made again" src/g_pass_aegraph.c '&& k.args[0] > k.args[1]) {' '&& false) {' test-core-units
+exact_mutant "overflow: made on another way taken for made here" src/g_pass_aegraph.c '    k.def_rgn = sk_id;' '    k.def_rgn = x->body_rgn;' test-core-units
+exact_mutant "overflow: with a sign and without taken for one" src/g_pass_aegraph.c '{.kind = AE_PURE, .op = ni->op, .sub = ni->sub, .flags = ni->flags, .pinned = 1' '{.kind = AE_PURE, .op = (uint8_t)without_overflow((g_op)ni->op), .sub = ni->sub, .flags = ni->flags, .pinned = 1' test-core-units
+exact_mutant "overflow: what was made before not looked for" src/g_pass_aegraph.c 'if (before != G_NONE) {' 'if (false) {' test-core-units
+exact_mutant "overflow: any constant taken for two" src/l_x64.c '(!mul || k == 2)) {' '(!mul || k > 0)) {' test-isel
+exact_mutant "overflow: twice a number with a sign by the carry" src/l_x64.c 'overflow_bit(x, ni, sg ? T_CC_O : T_CC_B, fl));
+            bind(x, res, v);' 'overflow_bit(x, ni, T_CC_B, fl));
+            bind(x, res, v);' test-isel
+exact_mutant "overflow: a constant less a number the other way round" src/l_x64.c 'with_k(x, ni, !sub, &kv, &k) && (!mul' 'with_k(x, ni, true, &kv, &k) && (!mul' test-isel
+exact_mutant "overflow: the constant subtracted by adding it" src/l_x64.c 'emit(x, sub ? T_X64_SUB : T_X64_ADD, nb, 0, (const m_opnd[]){DT(v), U(r), mul' 'emit(x, T_X64_ADD, nb, 0, (const m_opnd[]){DT(v), U(r), mul' test-isel
+exact_mutant "sets: an answer about another value given out of a region" src/g_pass_sets.c 'if (i->is == IS_BIT && !settle(w, i->x)) return false;' '' test-core-units
+exact_mutant "strength: a product with what the loop changes" src/g_pass_strength.c '|| within(m, region_of(m, p.by), body)) continue;' '|| (false && within(m, region_of(m, p.by), body))) continue;' test-core-units
+exact_mutant "strength: a step of another size taken for one" src/g_pass_strength.c 'if (p[k].step != 1) {' 'if (false) {' test-core-units
+exact_mutant "strength: a counter that counts down taken for one that counts up" src/g_pass_strength.c 'if (a->op == G_SUB) *step = 0 - *step;' '' test-core-units
+exact_mutant "strength: the product begins with n" src/g_pass_strength.c 'vmap[p[k].by], vmap[p[k].init], &x->vals[k]' 'vmap[p[k].by], vmap[p[k].by], &x->vals[k]' test-core-units
+exact_mutant "validator: a guess of a product taken for shown" tests/gir_tv.py 'any(g is p for p in products) and by_cases(clear(c))' 'any(g is p for p in products)' test-core-proofs
+exact_mutant "order: a sum taken for one that does not go round" src/g_pass_order.c 'if (!sure && (down ? lowest(x, a) < k : highest(x, a) > top - k)) return G_OK;' '' test-core-units
+exact_mutant "order: a sum of two taken for one that does not go round" src/g_pass_order.c 'if (!sure && (ha > top || hb > top - ha)) return G_OK;' '' test-core-units
+exact_mutant "order: a difference taken for one that does not go round" src/g_pass_order.c 'if (!sure && !known(x, b, a, 0)) return G_OK;' '' test-core-units
+exact_mutant "order: a signed comparison read unsigned" src/g_pass_order.c 'return highest(x, a) <= top / 2 && highest(x, b) <= top / 2;' 'return highest(x, a) <= top && highest(x, b) <= top;' test-core-units
+exact_mutant "order: below and at most confused in what is learned" src/g_pass_order.c 'case G_ICMP_ULE: return is ? below(x, a, b, 0) : below(x, b, a, -1);' 'case G_ICMP_ULE: return is ? below(x, a, b, -1) : below(x, b, a, -1);' test-core-units
+exact_mutant "order: below and at most confused in what is asked" src/g_pass_order.c 'case G_ICMP_UGE: return known(x, a, b, -1);' 'case G_ICMP_UGE: return known(x, a, b, 0);' test-core-units
+exact_mutant "order: one side of an or is enough" src/g_pass_order.c 'is_false(x, a, depth + 1) && is_false(x, b, depth + 1)' '(is_false(x, a, depth + 1) || is_false(x, b, depth + 1))' test-core-units
+exact_mutant "order: an and that is not 1 has neither side 1" src/g_pass_order.c '(ni->op == G_AND && is)' '(ni->op == G_AND)' test-core-units
+exact_mutant "order: a guess not asked where the loop begins" src/g_pass_order.c 'ask(x, body->params + k, g_mod_arg(x->m, ni, k));' '(void)0;' test-core-units
+exact_mutant "order: a guess not asked where a round ends" src/g_pass_order.c 'given != G_NONE && k < ni->nargs' 'given != G_NONE && ni->op != G_NEXT && k < ni->nargs' test-core-units
+exact_mutant "order: a guess not asked where a region is left" src/g_pass_order.c 'given != G_NONE && k < ni->nargs' 'given != G_NONE && ni->op != G_EXIT && k < ni->nargs' test-core-units
+exact_mutant "order: the first walk is the last" src/g_pass_order.c 'if (e != G_OK || !x->changed) return e;' 'return e;' test-core-units
+exact_mutant "order: what an arm taught kept behind it" src/g_pass_order.c 'walk(x, ni->sub_rgn + k, from, to);
+                back_to(x, was);' 'walk(x, ni->sub_rgn + k, from, to);
+                (void)was;' test-core-units
+exact_mutant "order: the arm that does not come back held for the one that does" src/g_pass_order.c 'e = learn(x, c, back, 0);' 'e = learn(x, c, !back, 0);' test-core-units
+exact_mutant "order: something learned where both arms come back" src/g_pass_order.c 'if (e == G_OK && back != comes_back(x->m, ni->sub_rgn + 1, 0))' 'if (e == G_OK)' test-core-units
+exact_mutant "order: a fact past the end taken for one from 0" src/g_pass_order.c 'if (most(x, v) && lo <= hi && (e = bounds(x, v, lo, hi)) == G_OK)' 'if (most(x, v) && (e = bounds(x, v, lo <= hi ? lo : 0, hi)) == G_OK)' test-core-units
+exact_mutant "order: a remainder at most what divides" src/g_pass_order.c 'at_most(x, r, b, -1) : e;' 'at_most(x, r, b, -2) : e;' test-core-units
+exact_mutant "order: a trunc keeps the number" src/g_pass_order.c 'if (highest(x, a) > most(x, r)) return G_OK;' '' test-core-units
+exact_mutant "order: a product past the end" src/g_pass_order.c 'return ha == 0 || highest(x, b) <= top / ha;' 'return ha == 0 || highest(x, b) - 1 <= top / ha;' test-core-units
+exact_mutant "order: the product of a mulo asked as its bit" src/g_pass_order.c '        if (c == ni->res || top == 0) return false;
+        const uint64_t ha = highest(x, a);
+        return ha == 0' '        if (top == 0) return false;
+        const uint64_t ha = highest(x, a);
+        return ha == 0' test-core-units
+exact_mutant "order: the longest way taken" src/g_pass_order.c 'x->far[to] <= far) continue;' 'x->far[to] >= far) continue;' test-core-units
+exact_mutant "validator: a sum named without its own number" tests/gir_tv.py '(x, d - rest if by == 1 else rest - d)' '(x, -rest if by == 1 else rest)' test-core-proofs
+exact_mutant "validator: repeated sums not named" tests/gir_tv.py 'if once and longer > most:' 'if False:' test-core-proofs
+exact_mutant "validator: a check that is gone and not shown" tests/gir_tv.py 'if id(nd) in self.gone and not self.holds(c):' 'if False:' test-core-proofs
+exact_mutant "validator: a check that is gone learned from first" tests/gir_tv.py '                if id(nd) in self.gone and not self.holds(c):
+                    self.left.append((nd, "it may fire" if self.res == z3.sat else "no answer in time"))
+                sol.add(c)' '                sol.add(c)
+                if id(nd) in self.gone and not self.holds(c):
+                    self.left.append((nd, "it may fire" if self.res == z3.sat else "no answer in time"))' test-core-proofs
+exact_mutant "validator: guesses of the order taken for shown" tests/gir_tv.py 'if g not in self.false and not self.holds(self.claim(g, value)):' 'if False:' test-core-proofs
+exact_mutant "validator: another program besides the checks" tests/gir_tv.py '            if b.op != "trapif":
+' '            if False:
+' test-core-proofs
+exact_mutant "order: the sum of an addo learned from as its bit" src/g_pass_order.c '!is && c != ni->res)' '!is)' test-core-units
+exact_mutant "sets: a run one longer" src/g_pass_sets.c 'from ? q->lo : q->hi - q->lo, 0, &k)' 'from ? q->lo : q->hi - q->lo + 1, 0, &k)' test-core-units
+exact_mutant "sets: a table one place off" src/g_pass_sets.c 'v++) q->bits |= 1ull << v;' 'v++) q->bits |= 2ull << v;' test-core-units
+exact_mutant "sets: what is not in the table answered as if it were" src/g_pass_sets.c 'g_b_iconst(&in, want, q->turned, 0, &v)' 'g_b_iconst(&in, want, !q->turned, 0, &v)' test-core-units
+exact_mutant "sets: the table not turned" src/g_pass_sets.c 'q->turned ? ~q->bits & ones : q->bits' 'q->bits & ones' test-core-units
+exact_mutant "sets: a table of 65 numbers" src/g_pass_sets.c 'if (hi - lo > 63) return false;' 'if (hi - lo > 64) return false;' test-core-units
+exact_mutant "sets: both arms walked with all that comes" src/g_pass_sets.c '!both(at, &no, &way[1])' '!both(at, at, &way[1])' test-core-units
+exact_mutant "sets: an exit gives its value for every x" src/g_pass_sets.c '!both(&s, at, &here)' '!both(&s, &s, &here)' test-core-units
+exact_mutant "sets: what left does not count as gone" src/g_pass_sets.c '    *at = f->at;
+' '' test-core-units
+exact_mutant "sets: a signed comparison read unsigned" src/g_pass_sets.c '    default: return false;
+    }
+    if (turned)' '    default: (void)add(&r, 0, k); break;
+    }
+    if (turned)' test-core-units
+exact_mutant "sets: two values taken for one" src/g_pass_sets.c 'if (w->x != G_NONE || w->seen[x] == w->walk ||' 'if (w->x != G_NONE) return true;
+    if (w->seen[x] == w->walk ||' test-core-units
+exact_mutant "sets: an answer other than 0 and 1 taken for 1" src/g_pass_sets.c 'v->is == IS_NUMBER && v->k <= 1' 'v->is == IS_NUMBER' test-core-units
+exact_mutant "sets: a question about the answer not turned" src/g_pass_sets.c 'else if (zero) return others(&v->s, w->top, &out->s);' 'else if (zero) out->s = v->s;' test-core-units
+exact_mutant "sets: an if that leaves taken away" src/g_pass_sets.c 'if (ci->op == G_EXIT) {' 'if (ci->op == G_RETURN) continue;
+            if (ci->op == G_EXIT) {' test-core-units
+exact_mutant "sets: a state used twice" src/g_pass_sets.c 'i->is == IS_STATE && w->seen[v] == w->walk ? i->x : v' 'i->is == IS_STATE ? i->x : v' test-core-units
+exact_mutant "the way that ends the function kept in the line" src/l_layout.c 'if (et != ends(x, o)) return et ? w / 8 : w * 7 / 8;' '(void)et;' test-core-tools
+exact_mutant "equal taken for likely" src/l_layout.c '(cc == x->t->cceq) == (j == 0) ? w * 3 / 8 : w * 5 / 8' '(cc == x->t->cceq) == (j == 0) ? w * 5 / 8 : w * 3 / 8' test-core-tools
+exact_mutant "order: a remainder of what is at most taken for the number" src/g_pass_order.c 'known(x, a, b, -1) ? LEFT_SAME' 'known(x, a, b, 0) ? LEFT_SAME' test-core-units
+exact_mutant "order: a remainder by a comparison though the number may be larger" src/g_pass_order.c '(known(x, a, b, 0) && ((ni->flags' '(known(x, a, b, 1) && ((ni->flags' test-core-units
+exact_mutant "order: a remainder that would trap at 0" src/g_pass_order.c '((ni->flags & G_NF_NT) || lowest(x, b) > 0)' 'true' test-core-units
+exact_mutant "order: a remainder never guessed of" src/g_pass_order.c 'if (ni->op == G_ICMP || ni->op == G_REM_U) {' 'if (ni->op == G_ICMP) {' test-core-units
+exact_mutant "order: the state of a remainder left out not handed on" src/g_pass_order.c 'if (f != GOES && ni->nres > 1)' 'if (false)' test-core-units
+exact_mutant "order: a remainder that gives the end at the end" src/g_pass_order.c 'g_b_op(b, G_ICMP, G_ICMP_EQ, 0, a, 2, &bit' 'g_b_op(b, G_ICMP, G_ICMP_NE, 0, a, 2, &bit' test-core-units
+exact_mutant "order: what is made for a remainder not followed" src/g_pass_order.c 'known(x, c, end, 0) && lowest(x, end) > 0 ?' 'false ?' test-core-units
+exact_mutant "order: what is made for a remainder below a 0" src/g_pass_order.c "known(x, c, end, 0) && lowest(x, end) > 0 ?" "known(x, c, end, 0) ?" test-core-units
+exact_mutant "validator: a remainder left out and not shown" tests/gir_tv.py 'if id(nd) in self.gone:  # x rem.u n' 'if False:  # x rem.u n' test-core-proofs
+exact_mutant "validator: a remainder at most taken for below" tests/gir_tv.py 'z3.ULT(x, n) if self.gone[id(nd)] == "below"' 'z3.ULE(x, n) if self.gone[id(nd)] == "below"' test-core-proofs
+exact_mutant "validator: a remainder by a 0 that would trap" tests/gir_tv.py 'z3.Or(n != 0, z3.BoolVal(nd.op.endswith(".nt")))' 'z3.BoolVal(True)' test-core-proofs
+exact_mutant "validator: any number at the end of a ring" tests/gir_tv.py 'and parse_int_lit(q[1].args[0]) == 0 and' 'and' test-core-proofs
+exact_mutant "apart: one of two things not asked" src/g_pass_apart.c 'for (unsigned i = 0; i < k; i++) {' 'for (unsigned i = 1; i < k; i++) {' test-core-units
+exact_mutant "apart: both of two asked for either" src/g_pass_apart.c 'return ni->op == G_OR ? ni : nullptr;' 'return ni->op == G_OR || ni->op == G_AND ? ni : nullptr;' test-core-units
+exact_mutant "apart: more things than there is room for" src/g_pass_apart.c 'if (k > MOST) return G_OK;' '' test-core-units
+exact_mutant "apart: the first check not waited for" src/g_pass_apart.c '(g_trap){ni->aux}, st, &st);' '(g_trap){ni->aux}, vmap[g_mod_arg(src, ni, 1)], &st);' test-core-units
+exact_mutant "passes: what comes behind the rounds comes in them" src/g_pass.c 'if (after != (p->settled == G_PASS_AFTER)) continue;' '' test-core-units
+exact_mutant "passes: nothing comes behind rounds cut short" src/g_pass.c 'after = settled || st.rounds == eff.max_rounds;' 'after = settled || st.rounds == eff.max_rounds; if (after && !settled) break;' test-core-units
+exact_mutant "x86-64 selection: an address made outside a loop folded inside" src/l_x64.c "if (up == G_NONE || g_mod_node(x->g, (g_node){up})->op == G_LOOP) return false;" "if (up == G_NONE) return false;" test-core-tools
+exact_mutant "x86-64 selection: an address folded in its own region alone" src/l_x64.c 'd->op == G_SLOT || (d->op == G_PTRADD && as_often(x, u->rgn, d->rgn));' 'd->op == G_SLOT || (d->op == G_PTRADD && same_rgn);' test-core-tools
 exact_mutant "late: a sum moved into a loop" src/g_pass_late.c 'if (up == G_NONE || node(m, up)->op == G_LOOP) return false;' 'if (up == G_NONE) return false;' test-core-units
 exact_mutant "late: a sum moved though it is asked for besides" src/g_pass_late.c 'else x.asked[s] = UINT8_MAX;' '' test-core-units
 exact_mutant "skip: numbers with a sign held as if without" src/g_pass_skip.c 'if (sign) k ^= half;' '(void)sign; if (false) k ^= half;' test-core
@@ -1194,4 +1385,5 @@ fresh; sed -i 's#uint32_t kh = kreg(x, 8, c->hi);#//#; s#bind2(x, res, kreg(x, 8
 grep -qF -e 'c->lo), kreg(x, 8, c->hi));' "$tmp/t/src/l_x64.c" || { echo 'mutants: FAIL  order mutant did not apply'; fail=1; }
 expect_fail "two arguments that each make an instruction" test-core
 
+[ -z "$apply" ] || [ $fail != 0 ] || echo "mutants: ok    those of part $part of $turn fit the source"
 exit $fail

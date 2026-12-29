@@ -1,8 +1,8 @@
-[한국어](README.ko.md) | **English** — **lowend v0.1.0** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.1.0/lowend-v0.1.0.zip) · [PDF(architecture, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.1.0/lowend-architecture-v0.1.0-ko.pdf) · [PDF(mathematics, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.1.0/lowend-math-v0.1.0-ko.pdf)
+[한국어](README.ko.md) | **English** — **lowend v0.2.0** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.2.0/lowend-v0.2.0.zip) · [PDF(architecture, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.2.0/lowend-architecture-v0.2.0-ko.pdf) · [PDF(mathematics, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.2.0/lowend-math-v0.2.0-ko.pdf)
 
 # lowend
 
-The compiler back end made for the [Lowent](https://github.com/rubidus-api/lowent_lang) language, written in pure C.
+<img src="docs/assets/icon.svg" alt="lowend icon" width="128" height="128" align="right"> The compiler back end made for the [Lowent](https://github.com/rubidus-api/lowent_lang) language, written in pure C.
 A front end writes a module as text; lowend checks it, optimises it and gives assembly for x86-64 or aarch64 Linux or
 x86-64 Windows back, or an executable.
 
@@ -19,7 +19,7 @@ func @add(%a: i64, %b: i64) -> (i64) export {
 }
 ```
 
-> **Status:** 0.1.0, the first version. It works and is tested hard on x86-64 Linux; its aarch64 code has
+> **Status:** 0.2.0. It works and is tested hard on x86-64 Linux; its aarch64 code has
 > run under qemu only. The C API and the text form may still change.
 
 ## Why lowend
@@ -66,7 +66,7 @@ From C, link `liblowend.a` and call `lowend_assemble`; [`docs/manual/example.c`]
 - [G-IR](docs/manual/gir.md), the language lowend reads
 - [The C API](docs/manual/api.md)
 - [The tool](docs/manual/tool.md)
-- In Korean: [how lowend works, in diagrams](docs/architecture.pdf), and [the mathematics behind it](docs/lowend-math-ko.pdf), a book
+- In Korean: [how lowend works, in diagrams](https://rubidus-api.github.io/lowend/architecture.html), and [the mathematics behind it](https://rubidus-api.github.io/lowend/book/index.html), a book
 
 ## Targets
 
@@ -83,7 +83,7 @@ make test-core        # unit tests, proofs and the library as a client meets it
 make test-native      # executables against the interpreter, under GNU and LLVM tools
 make test-mini        # a small language compiled through lowend
 make asan             # test-core under the address and undefined-behaviour sanitizers
-make test             # everything, with over 200 deliberately broken copies that must be caught: long
+make test             # everything, with about 600 deliberately broken copies that must be caught: long
 ```
 
 What a missing tool (`llvm-mc`, `lld`, `z3`, `gdb`) would check is skipped, and the test says so.
@@ -92,7 +92,7 @@ What a missing tool (`llvm-mc`, `lld`, `z3`, `gdb`) would check is skipped, and 
 |---|---|
 | `include/`, `src/` | the header; the library and the tool |
 | `tests/` | the tests, and the small front end `tests/mini/` |
-| `docs/` | the manual, the architecture document and the book |
+| `docs/` | the manual, and the script that makes the architecture document |
 | `vendor/proven/` | an unmodified part of proven_c_lib, see [`VENDORED-proven.md`](vendor/VENDORED-proven.md) |
 
 ## License

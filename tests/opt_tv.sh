@@ -160,6 +160,80 @@ func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
 }
 EOF
 
+# what is done to rows, 16 bytes at a time: with a check of another length, and what differs gathered
+verify_case lanes <<'EOF'
+gir 1 ptrbits=64
+trap 1 "bounds" exit=1
+func @mix(%d: ptr, %a: ptr, %b: ptr, %n: i64, %len: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %q: i1 = icmp.uge %i, %n
+    if %q {
+      exit 1, %i, $l
+    } else {
+      yield
+    }
+    %t: i1 = icmp.uge %i, %len
+    $t = trapif %t, $l code=1
+    %pa: ptr = ptradd %a, %i
+    %u: i8, $u = load %pa, $t align=1
+    %pb: ptr = ptradd %b, %i
+    %v: i8, $v = load %pb, $u align=1
+    %x: i8 = xor %u, %v
+    %pd: ptr = ptradd %d, %i
+    $w = store %pd, %x, $v align=1
+    %j: i64 = add %i, %one
+    next %j, $w
+  }
+  return %r, $e
+}
+func @same(%a: ptr, %b: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %z, %g: i64 = %z, $l = $s) {
+    %q: i1 = icmp.uge %i, %n
+    if %q {
+      exit 1, %g, $l
+    } else {
+      yield
+    }
+    %pa: ptr = ptradd %a, %i
+    %u: i8, $u = load %pa, $l align=1
+    %pb: ptr = ptradd %b, %i
+    %v: i8, $v = load %pb, $u align=1
+    %x: i8 = xor %u, %v
+    %y: i64 = zext %x
+    %h: i64 = or %g, %y
+    %j: i64 = add %i, %one
+    next %j, %h, $v
+  }
+  return %r, $e
+}
+func @copy(%d: ptr, %a: ptr, %n: i64, $s) -> (st) {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %three: i64 = const 3
+  $e = loop (%i: i64 = %z, $l = $s) {
+    %q: i1 = icmp.uge %i, %n
+    if %q {
+      exit 1, $l
+    } else {
+      yield
+    }
+    %o: i64 = shl %i, %three
+    %pa: ptr = ptradd %a, %o
+    %u: i64, $u = load %pa, $l align=8
+    %pd: ptr = ptradd %d, %o
+    $w = store %pd, %u, $u align=8
+    %j: i64 = add %i, %one
+    next %j, $w
+  }
+  return $e
+}
+EOF
+[ "$(grep -c 'memcpy' "$tmp/lanes.after.gir")" = 1 ] && [ "$(grep -c ' = loop ' "$tmp/lanes.after.gir")" = 5 ] || { echo "opt_tv: FAIL lanes: not one memcpy and two loops of lanes"; exit 1; }
+
 # a chain of questions about one number, and a constant given and at once asked about
 verify_case skip <<'EOF'
 gir 1 ptrbits=64
@@ -451,6 +525,172 @@ sed -n '/^func @f(/,/^}/p' "$tmp/inline_calls.after.gir" | grep -qE 'call @|slot
     exit 1
 }
 
+# a function with two calls of itself, copied into itself two levels deep: eight are left
+verify_case inline_self <<'EOF'
+gir 1 ptrbits=64
+trap 1 "overflow" exit=1
+trap 3 "depth" exit=3
+func @fib(%d: i64, %n: i64, $s) -> (i64, st) {
+  %one: i64 = const 1
+  %two: i64 = const 2
+  %max: i64 = const 128
+  %e: i64 = add %d, %one
+  %deep: i1 = icmp.ugt %e, %max
+  $a = trapif %deep, $s code=3
+  %small: i1 = icmp.ult %n, %two
+  if %small {
+    return %n, $a
+  } else {
+    yield
+  }
+  %n1: i64 = sub %n, %one
+  %x: i64, $b = call @fib(%e, %n1, $a)
+  %n2: i64 = sub %n, %two
+  %y: i64, $c = call @fib(%e, %n2, $b)
+  %r: i64, %o: i1 = addo.u %x, %y
+  $t = trapif %o, $c code=1
+  return %r, $t
+}
+EOF
+test "$(grep -c 'call @fib' "$tmp/inline_self.after.gir")" = 8 || {
+    echo "opt_tv: FAIL inline_self did not copy @fib into itself twice"
+    exit 1
+}
+
+# counting without a branch, and a product with the counter carried as a sum
+verify_case count <<'EOF'
+gir 1 ptrbits=64
+func @count(%p: ptr, %n: i64, %k: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %z, %a: i64 = %z, $l = $s) {
+    %go: i1 = icmp.uge %i, %n
+    if %go {
+      exit 1, %a, $l
+    } else {
+      yield
+    }
+    %q: i64, $q = block {
+      %at: ptr = ptradd %p, %i
+      %x: i8, $1 = load %at, $l align=1
+      %w: i64 = zext %x
+      %c: i1 = icmp.ult %w, %k
+      if %c {
+        %b: i64 = add %a, %o
+        exit 1, %b, $1
+      } else {
+        yield
+      }
+      yield %a, $1
+    }
+    %j: i64 = add %i, %o
+    next %j, %q, $q
+  }
+  return %r, $e
+}
+EOF
+[ "$(grep -c 'if %' "$tmp/count.after.gir")" = 1 ] || { echo "opt_tv: FAIL count: the counting branch stayed"; exit 1; }
+
+# the larger child of a heap: 2i + 1 made once with its overflow asked once, and the child taken without a branch
+verify_case choose <<'EOF'
+gir 1 ptrbits=64
+trap 1 "overflow" exit=1
+func @down(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %two: i64 = const 2
+  %eight: i64 = const 8
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %a: i64, %a1: i1 = mulo.u %i, %two
+    $1 = trapif %a1, $l code=1
+    %b: i64, %b1: i1 = addo.u %a, %o
+    $2 = trapif %b1, $1 code=1
+    %go: i1 = icmp.uge %b, %n
+    if %go {
+      exit 1, %i, $2
+    } else {
+      yield
+    }
+    %q: i64, $q = block {
+      %c: i64, %c1: i1 = mulo.u %i, %two
+      $3 = trapif %c1, $2 code=1
+      %d: i64, %d1: i1 = addo.u %c, %o
+      $4 = trapif %d1, $3 code=1
+      %x: i64 = mul %d, %eight
+      %xp: ptr = ptradd %p, %x
+      %v: i64, $5 = load %xp, $4 align=1
+      %f: i64, %f1: i1 = addo.u %d, %o
+      %y: i64 = mul %f, %eight
+      %yp: ptr = ptradd %p, %y
+      %w: i64, $6 = load %yp, $5 align=1
+      %less: i1 = icmp.ult %v, %w
+      if %less {
+        exit 1, %f, $6
+      } else {
+        yield
+      }
+      yield %d, $6
+    }
+    next %q, $q
+  }
+  return %r, $e
+}
+EOF
+[ "$(grep -c 'mulo\|addo' "$tmp/choose.after.gir")" = 2 ] && grep -q 'select' "$tmp/choose.after.gir" && [ "$(grep -c 'trapif' "$tmp/choose.after.gir")" = 2 ] ||
+    { echo "opt_tv: FAIL choose: not one product, one sum and a select"; exit 1; }
+
+verify_case strength <<'EOF'
+gir 1 ptrbits=64
+trap 1 "overflow" exit=1
+func @col(%p: ptr, %n: i64, %k: i64, %m: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %m, %a: i64 = %z, $l = $s) {
+    %end: i1 = icmp.uge %i, %n
+    if %end {
+      exit 1, %a, $l
+    } else {
+      yield
+    }
+    %a2: i64, $l2 = block {
+      %go: i1 = icmp.ne %i, %k
+      if %go {
+        %t: i64 = mul %k, %i
+        %at: ptr = ptradd %p, %t
+        %x: i64, $1 = load %at, $l align=1
+        %b: i64, %v: i1 = addo.u %a, %x
+        $2 = trapif %v, $1 code=1
+        exit 1, %b, $2
+      } else {
+        yield
+      }
+      yield %a, $l
+    }
+    %j: i64 = add %i, %o
+    next %j, %a2, $l2
+  }
+  return %r, $e
+}
+func @down(%n: i32, %k: i32, $s) -> (i32, st) {
+  %z: i32 = const 0
+  %o: i32 = const 3
+  %r: i32, $e = loop (%i: i32 = %n, %a: i32 = %z, $l = $s) {
+    %go: i1 = icmp.ule %i, %o
+    if %go {
+      exit 1, %a, $l
+    } else {
+      yield
+    }
+    %m: i32 = mul %i, %k
+    %b: i32 = xor %a, %m
+    %j: i32 = sub %i, %o
+    next %j, %b, $l
+  }
+  return %r, $e
+}
+EOF
+[ "$(awk '/ = loop /{l=1} /^}/{l=0} l && / = mul /' "$tmp/strength.after.gir" | wc -l)" = 0 ] || { echo "opt_tv: FAIL strength: a product stayed in a loop"; exit 1; }
+
 verify_case loads <<'EOF'
 gir 1 ptrbits=64
 func @f(%p: ptr, %q: ptr, %x: i64, $s) -> (i64, st) {
@@ -544,6 +784,210 @@ func @f(%x: i32, %y: i32, $s) -> (i32, st) {
 }
 EOF
 [ "$(grep -c ' = trapif ' "$tmp/facts.after.gir")" = 1 ] || { echo "opt_tv: FAIL facts: not 1 check left"; exit 1; }
+
+# checks the order of values decides: a stack that grows only below its end, a remainder, a sum of what is below
+verify_case order <<'EOF'
+gir 1 ptrbits=64
+trap 1 "bounds" exit=1
+trap 2 "overflow" exit=2
+func @f(%p: ptr, %n: i64, %len: i64, %k: i64, $s) -> (i64, st) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %far: i1 = icmp.ugt %n, %len
+  $1 = trapif %far, $s code=1
+  %none: i1 = icmp.eq %n, %zero
+  $2 = trapif %none, $1 code=1
+  %r: i64, $3 = loop (%i: i64 = %zero, %d: i64 = %zero, $l = $2) {
+    %h: i1 = icmp.uge %i, %k
+    if %h {
+      exit 1, %d, $l
+    } else {
+      yield
+    }
+    %at: i64 = rem.u.nt %i, %n
+    %c: i1 = icmp.uge %at, %len
+    $4 = trapif %c, $l code=1
+    %a: ptr = ptradd %p, %at
+    %b: i8, $5 = load %a, $4 align=1
+    %up: i1 = icmp.ult %d, %len
+    %e: i64, $6 = if %up {
+      %f: ptr = ptradd %p, %d
+      $7 = store %f, %b, $5 align=1
+      %g: i64, %o: i1 = addo.u %d, %one
+      $8 = trapif %o, $7 code=2
+      yield %g, $8
+    } else {
+      %m: i64 = sub %d, %one
+      %q: i1 = icmp.uge %m, %len
+      $9 = trapif %q, $5 code=1
+      %t: ptr = ptradd %p, %m
+      $10 = store %t, %b, $9 align=1
+      yield %m, $10
+    }
+    %j: i64 = add %i, %one
+    next %j, %e, $6
+  }
+  return %r, $3
+}
+EOF
+[ "$(grep -c ' = trapif ' "$tmp/order.after.gir")" = 2 ] || { echo "opt_tv: FAIL order: not 2 checks left"; exit 1; }
+others=
+for p in merge aegraph mem loads checks divc inline sets apart skip fill count strength lanes short late facts; do others="$others --no-pass $p"; done
+"$tool" opt $others "$tmp/order.before.gir" -o "$tmp/order.alone.gir"
+python3 tests/gir_tv.py check-gone "$tmp/order.before.gir" "$tmp/order.alone.gir" --require-z3
+sed 's/icmp.ult %d, %len/icmp.ule %d, %len/' "$tmp/order.before.gir" >"$tmp/order.wrong.gir"
+sed 's/icmp.ult \(%[0-9a-z]*\), \(%[0-9a-z]*\)$/icmp.ule \1, \2/' "$tmp/order.alone.gir" >"$tmp/order.wrong.after.gir"
+! python3 tests/gir_tv.py check-gone "$tmp/order.wrong.gir" "$tmp/order.wrong.after.gir" --require-z3 >/dev/null || { echo "opt_tv: FAIL order: a stack that may pass its end is accepted"; exit 1; }
+
+# a place in a ring moves on by a comparison; what a slice asks of its two ends is asked one after the other
+cat >"$tmp/ring.before.gir" <<'EOF'
+gir 1 ptrbits=64
+trap 1 "bounds" exit=1
+func @f(%p: ptr, %h: i64, %n: i64, %k: i8, $s) -> (i64, st) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %none: i1 = icmp.eq %n, %zero
+  $1 = trapif %none, $s code=1
+  %b: i64 = rem.u.nt %h, %n
+  %r: i64, $r = loop (%i: i64 = %b, $l = $1) {
+    %a: ptr = ptradd %p, %i
+    %v: i8, $2 = load %a, $l align=1
+    %c: i1 = icmp.eq %v, %k
+    if %c {
+      exit 1, %i, $2
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    %m: i64 = rem.u.nt %j, %n
+    next %m, $2
+  }
+  return %r, $r
+}
+EOF
+"$tool" opt $others "$tmp/ring.before.gir" -o "$tmp/ring.alone.gir"
+[ "$(grep -c 'rem.u' "$tmp/ring.alone.gir")" = 1 ] || { echo "opt_tv: FAIL ring: not 1 remainder left"; exit 1; }
+python3 tests/gir_tv.py check-gone "$tmp/ring.before.gir" "$tmp/ring.alone.gir" --require-z3
+verify_case apart <<'EOF'
+gir 1 ptrbits=64
+trap 1 "slice" exit=1
+func @f(%p: ptr, %len: i64, %a: i64, %b: i64, $s) -> (i8, st) {
+  %zero: i64 = const 0
+  %c: i1 = icmp.sgt %b, %len
+  %d: i1 = icmp.slt %a, %zero
+  %e: i1 = icmp.sge %a, %b
+  %f: i1 = or %d, %e
+  %g: i1 = or %c, %f
+  $1 = trapif %g, $s code=1
+  %q: ptr = ptradd %p, %a
+  %v: i8, $2 = load %q, $1 align=1
+  return %v, $2
+}
+EOF
+[ "$(grep -c ' = trapif ' "$tmp/apart.after.gir")" = 3 ] || { echo "opt_tv: FAIL apart: not 3 checks"; exit 1; }
+
+# an answer about one value behind a question about another, and a way out that writes (Lowent's lowpack, 2026-12-29)
+verify_case answers <<'EOF'
+gir 1 ptrbits=64
+trap 1 "bounds" exit=1
+func @kind(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %one: i64 = const 1
+  %zero: i64 = const 0
+  %two: i64 = const 2
+  %nine: i8 = const 9
+  %v: i64, %plain: i64, $1 = block {
+    %far: i1 = icmp.uge %one, %n
+    $2 = trapif %far, $s code=1
+    %q: ptr = ptradd %p, %one
+    %b: i8, $3 = load %q, $2 align=1
+    %w: i64 = zext %b
+    %c: i1 = icmp.ne %w, %one
+    if %c {
+      %d: i1 = icmp.eq %w, %zero
+      %e: i64 = zext %d
+      exit 1, %w, %e, $3
+    } else {
+      yield
+    }
+    yield %w, %one, $3
+  }
+  %folder: i1 = icmp.eq %v, %two
+  %good: i64, $4 = block {
+    %f: i1 = icmp.eq %plain, %zero
+    if %f {
+      %g: i64 = zext %folder
+      exit 1, %g, $1
+    } else {
+      yield
+    }
+    yield %one, $1
+  }
+  %no: i1 = icmp.eq %good, %zero
+  if %no {
+    $5 = store %p, %nine, $4 align=1
+    return %zero, $5
+  } else {
+    yield
+  }
+  if %folder {
+    return %two, $4
+  } else {
+    yield
+  }
+  return %one, $4
+}
+EOF
+
+# one value held against several constants: white space, digits, letters of either case
+verify_case sets <<'EOF'
+gir 1 ptrbits=64
+func @ws(%c: i8, $s) -> (i64, st) {
+  %one: i64 = const 1
+  %k: i8 = const 32
+  %l: i8 = const 10
+  %m: i8 = const 13
+  %n: i8 = const 9
+  %r: i64, $1 = block {
+    %a: i1 = icmp.eq %c, %k
+    if %a {
+      exit 1, %one, $s
+    } else {
+      yield
+    }
+    %b: i1 = icmp.eq %c, %l
+    if %b {
+      exit 1, %one, $s
+    } else {
+      yield
+    }
+    %d: i1 = icmp.eq %c, %m
+    if %d {
+      exit 1, %one, $s
+    } else {
+      yield
+    }
+    %e: i1 = icmp.eq %c, %n
+    %f: i64 = zext %e
+    yield %f, $s
+  }
+  return %r, $1
+}
+func @letter(%c: i32, $s) -> (i1, st) {
+  %a: i32 = const 65
+  %z: i32 = const 90
+  %A: i32 = const 97
+  %Z: i32 = const 122
+  %p: i1 = icmp.uge %c, %a
+  %q: i1 = icmp.ule %c, %z
+  %t: i1 = and %p, %q
+  %u: i1 = icmp.uge %c, %A
+  %v: i1 = icmp.ule %c, %Z
+  %w: i1 = and %u, %v
+  %r: i1 = or %t, %w
+  return %r, $s
+}
+EOF
+[ "$(grep -c ' = icmp' "$tmp/sets.after.gir")" -le 3 ] || { echo "opt_tv: FAIL sets: more than 3 comparisons left"; exit 1; }
 
 # division by constants of every kind; what is left is what may trap
 verify_case divc <<'EOF'

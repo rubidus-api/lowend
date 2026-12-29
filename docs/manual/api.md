@@ -30,10 +30,14 @@ cc main.c add.s -o main        # main.c declares: int64_t add(int64_t, int64_t);
   the functions C calls `export`: they follow the platform's C ABI, and at level 1 a function that no
   `export` function reaches is left out. A module that marks nothing keeps everything.
 - **Traps.** Code that can trap calls `void __lw_trap(const void *record)`, which your runtime defines (`lowend build` brings
-  one) and which must not return. The record holds three 32-bit little-endian numbers, the trap's code (`0xffffffff` for a division
-  or conversion, which have none), its exit status and the length of its message, and then the message, which ends in ` at FILE:LINE in FUNCTION` when the operation has a place. Code
-  that cannot trap needs nothing.
+  one) and which must not return. The record is four 32-bit little-endian numbers: the distance from the record to
+  its reason, the distance to the file's name, the line, and the distance to the function's name. Distances are signed and in bytes. The
+  file's distance is 0 when the operation has no place, and the function's is 0 when the place names none. A reason is three such numbers,
+  the trap's code (`0xffffffff` for a division or conversion, which have none), its exit status and the length of its message, and then
+  the message. A name is its length and then its bytes. No text ends in a zero byte. [`src/rt/trap.gir`](../../src/rt/trap.gir) is a
+  routine that writes `MESSAGE at FILE:LINE in FUNCTION`. Code that cannot trap needs nothing.
 - **Options.** Set `size` to `sizeof(lowend_options)` and `level` to 0 or 1; the other members may be zero.
+  `no_places` set to 1 leaves out files, lines and functions, for smaller output: traps give their reason only, and debuggers see no lines.
   `target` is `"x86-64"` (also when `NULL`, on every host) `"aarch64"` or `"x86-64-windows"`. The
   last two refuse a few calls ([the tool](tool.md) says which); what a target does not take is `LOWEND_UNSUPPORTED`.
   A program built against an older header keeps working when members are added at the end.

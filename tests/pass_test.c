@@ -3,6 +3,7 @@
 #include "g_run.h"
 #include "g_gen.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -327,7 +328,7 @@ static void test_shapes_and_invariance(void) {
         /* Reverse pass order must converge identically */
         g_mod mr;
         CHECK(load_text(&mr, shapes[i]));
-        const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"late", false, g_pass_late, G_PASS_LAST}, {"facts", false, g_pass_facts, G_PASS_LAST}};
+        const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"apart", false, g_pass_apart, G_PASS_SETTLED}, {"sets", false, g_pass_sets, G_PASS_SETTLED}, {"order", true, g_pass_order, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"strength", false, g_pass_strength, G_PASS_SETTLED}, {"count", false, g_pass_count, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"late", false, g_pass_late, G_PASS_AFTER}, {"facts", false, g_pass_facts, G_PASS_LAST}};
         g_pass_opts ro = {.opt_level = 1, .verify_each = true};
         CHECK(g_pass_run_list(&mr, rev, sizeof rev / sizeof rev[0], &ro, nullptr, &st) == G_OK && !st.hit_limit);
         char *rtxt = print_mod_str(&mr, nullptr);
@@ -574,7 +575,7 @@ static void test_fuzz_and_golden(const char *examples_path) {
         {
             g_mod mr;
             CHECK(load_text(&mr, src));
-            const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"late", false, g_pass_late, G_PASS_LAST}, {"facts", false, g_pass_facts, G_PASS_LAST}};
+            const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"apart", false, g_pass_apart, G_PASS_SETTLED}, {"sets", false, g_pass_sets, G_PASS_SETTLED}, {"order", true, g_pass_order, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"strength", false, g_pass_strength, G_PASS_SETTLED}, {"count", false, g_pass_count, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"late", false, g_pass_late, G_PASS_AFTER}, {"facts", false, g_pass_facts, G_PASS_LAST}};
             g_pass_opts ro = {.opt_level = 1, .verify_each = true};
             CHECK(g_pass_run_list(&mr, rev, sizeof rev / sizeof rev[0], &ro, nullptr, &st) == G_OK && !st.hit_limit);
             char *tr = print_mod_str(&mr, nullptr);
@@ -924,7 +925,7 @@ static void test_checks(void) {
         g_pass_stats st;
         CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
         char why[8] = "";
-        for (uint32_t i = 0; i < m.drops.len && i < 7; i++) why[i] = "CPEFD"[((const g_dropinfo *)g_vec_at(&m.drops, i))->why];
+        for (uint32_t i = 0; i < m.drops.len && i < 7; i++) why[i] = "CPEFOD"[((const g_dropinfo *)g_vec_at(&m.drops, i))->why];
         if (strcmp(why, t[k].why) != 0) fprintf(stderr, "pass_test: checks: %s: left out '%s', want '%s'\n", t[k].what, why, t[k].why);
         CHECK(strcmp(why, t[k].why) == 0);
         CHECK(count_op(&orig, G_TRAPIF) == count_op(&m, G_TRAPIF) + m.drops.len);
@@ -937,6 +938,318 @@ static void test_checks(void) {
         g_mod_free(&orig);
         g_mod_free(&m);
     }
+}
+
+/* What is asked of one value at once. `asks`: comparisons left; `looks`: tables of bits; `ifs`: ifs left. */
+static void test_sets(void) {
+    static const struct { const char *what, *body; uint32_t asks, looks, ifs; } t[] = {
+#define EQ(r, k) "%" r "k: i64 = const " k "\n%" r ": i1 = icmp.eq %x, %" r "k\n"
+        {"four equal, in ors", EQ("a", "32") EQ("b", "10") EQ("c", "13") EQ("d", "9") "%e: i1 = or %a, %b\n%g: i1 = or %c, %d\n%h: i1 = or %e, %g\n%r: i64 = zext %h\n", 1, 1, 1},
+        {"two far apart stay", EQ("a", "32") EQ("b", "10") "%h: i1 = or %a, %b\n%r: i64 = zext %h\n", 2, 0, 0},
+        {"two side by side", EQ("a", "11") EQ("b", "10") "%h: i1 = or %a, %b\n%r: i64 = zext %h\n", 1, 0, 0},
+        {"three in 64", EQ("a", "100") EQ("b", "163") EQ("c", "130") "%e: i1 = or %a, %b\n%h: i1 = or %e, %c\n%r: i64 = zext %h\n", 1, 1, 1},
+        {"three in 65 stay", EQ("a", "100") EQ("b", "164") EQ("c", "130") "%e: i1 = or %a, %b\n%h: i1 = or %e, %c\n%r: i64 = zext %h\n", 3, 0, 0},
+        {"the last 64 numbers", EQ("a", "-1") EQ("b", "-64") EQ("c", "-3") "%e: i1 = or %a, %b\n%h: i1 = or %e, %c\n%r: i64 = zext %h\n", 1, 1, 1},
+        {"between", "%l: i64 = const 48\n%u: i64 = const 57\n%a: i1 = icmp.uge %x, %l\n%b: i1 = icmp.ule %x, %u\n%h: i1 = and %a, %b\n%r: i64 = zext %h\n", 1, 0, 0},
+        {"not between", "%l: i64 = const 48\n%u: i64 = const 57\n%a: i1 = icmp.ult %x, %l\n%b: i1 = icmp.ugt %x, %u\n%h: i1 = or %a, %b\n%r: i64 = zext %h\n", 1, 0, 0},
+        {"past both", "%l: i64 = const 48\n%u: i64 = const 57\n%a: i1 = icmp.ugt %x, %l\n%b: i1 = icmp.ugt %x, %u\n%h: i1 = and %a, %b\n%r: i64 = zext %h\n", 1, 0, 0},
+        {"signed stays", "%l: i64 = const 48\n%u: i64 = const 57\n%a: i1 = icmp.sge %x, %l\n%b: i1 = icmp.sle %x, %u\n%h: i1 = and %a, %b\n%r: i64 = zext %h\n", 2, 0, 0},
+        {"of two values stays", "%l: i64 = const 48\n%u: i64 = const 57\n%a: i1 = icmp.uge %x, %l\n%b: i1 = icmp.ule %y, %u\n%h: i1 = and %a, %b\n%r: i64 = zext %h\n", 2, 0, 0},
+        {"between, by ifs", "%l: i64 = const 48\n%u: i64 = const 57\n%a: i1 = icmp.uge %x, %l\n%r: i64 = if %a {\n%b: i1 = icmp.ule %x, %u\n%z: i64 = zext %b\nyield %z\n} else {\n%o: i64 = const 0\nyield %o\n}\n", 1, 0, 0},
+        {"four, by a block", "%o: i64 = const 1\n%n: i64 = const 0\n%r: i64 = block {\n" EQ("a", "32") "if %a {\nexit 1, %o\n} else {\nyield\n}\n" EQ("b", "10") "if %b {\nexit 1, %o\n} else {\nyield\n}\n" EQ("c", "13") "if %c {\nexit 1, %o\n} else {\nyield\n}\n" EQ("d", "9") "if %d {\nexit 1, %o\n} else {\nyield\n}\nyield %n\n}\n", 1, 1, 1},
+        {"an answer about another value given in a block", "%o: i64 = const 1\n%n: i64 = const 0\n%t: i64 = const 2\n%a: i1 = icmp.eq %x, %t\n%r: i64 = block {\n%b: i1 = icmp.eq %y, %n\nif %b {\n%z: i64 = zext %a\nexit 1, %z\n} else {\nyield\n}\nyield %o\n}\n", 2, 0, 1},
+        {"other numbers than 0 and 1 stay", "%l: i64 = const 48\n%u: i64 = const 57\n%a: i1 = icmp.uge %x, %l\n%r: i64 = if %a {\n%b: i1 = icmp.ule %x, %u\n%z: i64 = zext %b\nyield %z\n} else {\n%o: i64 = const 2\nyield %o\n}\n", 2, 0, 1},
+        {"a question about the answer", EQ("a", "11") EQ("b", "10") "%h: i1 = or %a, %b\n%z: i64 = zext %h\n%o: i64 = const 0\n%i: i1 = icmp.eq %z, %o\n" EQ("c", "12") "%d: i64 = const 1\n%j: i1 = icmp.ult %z, %d\n%g: i1 = and %i, %j\n%r: i64 = zext %g\n", 1, 0, 0},
+        {"two blocks, the state through both", "%o: i64 = const 1\n%n: i64 = const 0\n%w: i64, $1 = block {\n" EQ("a", "32") "if %a {\nexit 1, %o, $s\n} else {\nyield\n}\n" EQ("b", "10") "%e: i64 = zext %b\nyield %e, $s\n}\n%r: i64, $2 = block {\n%h: i1 = icmp.ne %w, %n\nif %h {\nexit 1, %o, $1\n} else {\nyield\n}\n" EQ("c", "13") "%f: i64 = zext %c\nyield %f, $1\n}\nreturn %r, $2\n}\nfunc @g(%x: i64, %y: i64, $s) -> (i64, st) {\n%r: i64 = const 0\n", 1, 1, 1},
+        {"an if that does nothing", "if %q {\nyield\n} else {\nyield\n}\n%r: i64 = zext %q\n", 1, 0, 0},
+        {"an if that leaves stays", "if %q {\nreturn %x, $s\n} else {\nyield\n}\n%r: i64 = zext %q\n", 1, 0, 1},
+#undef EQ
+    };
+    static const uint64_t v[] = {0, 8, 9, 10, 11, 12, 13, 14, 31, 32, 33, 47, 48, 49, 57, 58, 99, 100, 101, 129, 130, 131, 162, 163, 164, 165,
+                                 0x8000000000000000, 0xffffffffffffffbf, 0xffffffffffffffc0, 0xffffffffffffffc1, 0xfffffffffffffffc, 0xfffffffffffffffd, 0xfffffffffffffffe, UINT64_MAX};
+    const g_pass list[] = {{"merge", false, g_pass_merge, false}, {"sets", false, g_pass_sets, false}, {"aegraph", false, g_pass_aegraph, false}};
+    const g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[2048];
+        snprintf(text, sizeof text, "gir 1 ptrbits=64\nfunc @f(%%x: i64, %%y: i64, $s) -> (i64, st) {\n%%q: i1 = icmp.ult %%x, %%y\n%sreturn %%r, $s\n}\n", t[k].body);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: sets: %s\n", t[k].what); continue; }
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 3, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        const uint32_t asks = count_op(&m, G_ICMP), looks = count_op(&m, G_SHR_U), ifs = count_op(&m, G_IF);
+        if (asks != t[k].asks || looks != t[k].looks || ifs != t[k].ifs)
+            fprintf(stderr, "pass_test: sets: %s: %u %u %u, want %u %u %u\n", t[k].what, asks, looks, ifs, t[k].asks, t[k].looks, t[k].ifs);
+        CHECK(asks == t[k].asks && looks == t[k].looks && ifs == t[k].ifs);
+        for (size_t i = 0; i < sizeof v / sizeof v[0]; i++)
+            for (uint64_t y = 5; y < 100; y += 50) CHECK(ending(&orig, "f", v[i], y) == ending(&m, "f", v[i], y));
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
+typedef struct { char *at; size_t left; uint32_t names, rnd; bool two; } asking;
+
+static uint32_t draw(asking *g, uint32_t n) {
+    g->rnd ^= g->rnd << 13, g->rnd ^= g->rnd >> 17, g->rnd ^= g->rnd << 5;
+    return g->rnd % n;
+}
+
+[[gnu::format(printf, 2, 3)]] static void say(asking *g, const char *f, ...) {
+    va_list ap;
+    va_start(ap, f);
+    const int n = vsnprintf(g->at, g->left, f, ap);
+    va_end(ap);
+    if (n > 0 && (size_t)n < g->left) g->at += n, g->left -= (size_t)n;
+}
+
+/* Writes something that makes an i1 from comparisons of the i8 %b, and of %c when g->two, `deep` regions and joints at most; its name. */
+static uint32_t question_of(asking *g, uint32_t deep) {
+    static const char *const p[] = {"eq", "ne", "ult", "ule", "ugt", "uge", "eq", "eq"};
+    static const uint32_t near[] = {0, 1, 9, 10, 13, 32, 48, 57, 63, 64, 65, 90, 97, 122, 127, 128, 191, 192, 254, 255};
+    const uint32_t kind = deep ? draw(g, 5) : 0;
+    if (kind == 0) {
+        const uint32_t k = g->names++, r = g->names++;
+        say(g, "%%v%u: i8 = const %u\n%%v%u: i1 = icmp.%s %%%c, %%v%u\n", k, near[draw(g, 20)], r, p[draw(g, 8)], g->two && draw(g, 2) ? 'c' : 'b', k);
+        return r;
+    }
+    const uint32_t a = question_of(g, deep - 1);
+    if (kind == 1 || kind == 2) {
+        const uint32_t b = question_of(g, deep - 1), r = g->names++;
+        say(g, "%%v%u: i1 = %s %%v%u, %%v%u\n", r, kind == 1 ? "or" : "and", a, b);
+        return r;
+    }
+    const uint32_t r = g->names++;
+    if (kind == 3) { /* one arm or both ask on */
+        say(g, "%%v%u: i1 = if %%v%u {\n", r, a);
+        uint32_t b = question_of(g, deep - 1);
+        say(g, "yield %%v%u\n} else {\n", b);
+        if (draw(g, 2)) say(g, "%%v%u: i1 = const %u\n", b = g->names++, draw(g, 2));
+        else b = question_of(g, deep - 1);
+        say(g, "yield %%v%u\n}\n", b);
+        return r;
+    }
+    const uint32_t k = g->names++;
+    say(g, "%%v%u: i1 = block {\n%%v%u: i1 = const %u\nif %%v%u {\nexit 1, %%v%u\n} else {\nyield\n}\n", r, k, draw(g, 2), a, k);
+    const uint32_t b = question_of(g, deep - 1);
+    say(g, "yield %%v%u\n}\n", b);
+    return r;
+}
+
+/* Questions of every shape about a byte, each asked of all 256 before and after; then about two bytes at once. */
+static void test_sets_all(void) {
+    static char text[1 << 16];
+    const g_pass list[] = {{"sets", false, g_pass_sets, false}, {"aegraph", false, g_pass_aegraph, false}};
+    const g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+    uint32_t fewer = 0;
+    for (uint32_t seed = 1; seed <= 1000; seed++) {
+        asking g = {text, sizeof text, 0, seed * 2654435761u, seed > 400};
+        say(&g, "gir 1 ptrbits=64\nfunc @f(%%x: i64, %%y: i64, $s) -> (i64, st) {\n%%b: i8 = trunc %%x\n%%c: i8 = trunc %%y\n");
+        const uint32_t q = question_of(&g, 1 + seed % 4);
+        say(&g, "%%r: i64 = zext %%v%u\nreturn %%r, $s\n}\n", q);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) return;
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 2, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        fewer += count_op(&m, G_ICMP) < count_op(&orig, G_ICMP);
+        bool same = true;
+        static const uint8_t other[] = {0, 1, 9, 10, 13, 32, 33, 57, 64, 97, 127, 128, 254, 255};
+        for (uint64_t x = 0; x < 256 && same; x += g.two ? 3 : 1)
+            for (size_t i = 0; i < (g.two ? sizeof other : 1) && same; i++) same = ending(&orig, "f", g.two && x % 2 ? other[x % sizeof other] : x, other[i]) == ending(&m, "f", g.two && x % 2 ? other[x % sizeof other] : x, other[i]);
+        if (!same) fprintf(stderr, "pass_test: sets: another answer:\n%s", text);
+        CHECK(same);
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+    CHECK(fewer > 150);
+}
+
+/* The "order" pass alone. `stay`: for each check in the text, + when it has to stay and - when it goes; answers are
+ * compared on every pair of a few values and those next to the ends. */
+static void test_order(void) {
+    static const struct { const char *what, *body, *stay; } t[] = {
+        {"v < n <= len", "%a: i1 = icmp.ugt %y, %z\n$1 = trapif %a, $s code=1\n%b: i1 = icmp.uge %x, %y\n$2 = trapif %b, $1 code=2\n%c: i1 = icmp.uge %x, %z\n$3 = trapif %c, $2 code=3\n", "++-"},
+        {"v <= n <= len does not make v < len", "%a: i1 = icmp.ugt %y, %z\n$1 = trapif %a, $s code=1\n%b: i1 = icmp.ugt %x, %y\n$2 = trapif %b, $1 code=2\n%c: i1 = icmp.uge %x, %z\n$3 = trapif %c, $2 code=3\n", "+++"},
+        {"the other way round", "%a: i1 = icmp.ugt %y, %z\n$1 = trapif %a, $s code=1\n%b: i1 = icmp.uge %x, %y\n$2 = trapif %b, $1 code=2\n%c: i1 = icmp.uge %z, %x\n$3 = trapif %c, $2 code=3\n", "+++"},
+        {"the then arm", "$3 = if %lt {\n%c: i1 = icmp.uge %x, %y\n$4 = trapif %c, $s code=1\nyield $4\n} else {\nyield $s\n}\n", "-"},
+        {"the else arm", "$3 = if %lt {\nyield $s\n} else {\n%c: i1 = icmp.uge %x, %y\n$4 = trapif %c, $s code=1\nyield $4\n}\n", "+"},
+        {"behind an if whose else arm does not come back", "$2 = if %lt {\nyield $s\n} else {\nreturn %x, $s\n}\n%c: i1 = icmp.uge %x, %y\n$3 = trapif %c, $2 code=1\n", "-"},
+        {"behind an if whose then arm does not come back", "$2 = if %lt {\nreturn %x, $s\n} else {\nyield $s\n}\n%c: i1 = icmp.ult %x, %y\n$3 = trapif %c, $2 code=1\n", "-"},
+        {"behind an if both of whose arms come back", "$2 = if %lt {\nyield $s\n} else {\nyield $s\n}\n%c: i1 = icmp.uge %x, %y\n$3 = trapif %c, $2 code=1\n", "+"},
+        {"what was learned in an arm is forgotten", "$2 = if %e {\n%b: i1 = icmp.uge %x, %y\n$4 = trapif %b, $s code=1\nyield $4\n} else {\nyield $s\n}\n%c: i1 = icmp.uge %x, %y\n$3 = trapif %c, $2 code=2\n", "++"},
+        {"x + 1 below what x is below by one more", "%b: i1 = icmp.uge %x, %y\n$1 = trapif %b, $s code=1\n%i: i64 = add %x, %one\n%c: i1 = icmp.ugt %i, %y\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"x + 1 is not below what x is below", "%b: i1 = icmp.uge %x, %y\n$1 = trapif %b, $s code=1\n%i: i64 = add %x, %one\n%c: i1 = icmp.uge %i, %y\n$3 = trapif %c, $1 code=2\n", "++"},
+        {"x + 1 may go round to 0", "%i: i64 = add %x, %one\n%c: i1 = icmp.ult %i, %x\n$3 = trapif %c, $s code=1\n", "+"},
+        {"x + 1 made before x was bounded", "%i: i64 = add %x, %one\n%b: i1 = icmp.uge %x, %y\n$1 = trapif %b, $s code=1\n%c: i1 = icmp.ule %i, %x\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"x - 1 may go round", "%i: i64 = sub %x, %one\n%c: i1 = icmp.ugt %i, %x\n$3 = trapif %c, $s code=1\n", "+"},
+        {"x - 1 where x is not 0", "%b: i1 = icmp.eq %x, %zero\n$1 = trapif %b, $s code=1\n%i: i64 = sub %x, %one\n%c: i1 = icmp.uge %i, %x\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"x + -1 where x is not 0", "%m: i64 = const -1\n%b: i1 = icmp.eq %x, %zero\n$1 = trapif %b, $s code=1\n%i: i64 = add %x, %m\n%c: i1 = icmp.uge %i, %x\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"x - y where y is not above x", "%b: i1 = icmp.ugt %y, %x\n$1 = trapif %b, $s code=1\n%i: i64 = sub %x, %y\n%c: i1 = icmp.ugt %i, %x\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"x - y may go round", "%i: i64 = sub %x, %y\n%c: i1 = icmp.ugt %i, %x\n$3 = trapif %c, $s code=1\n", "+"},
+        {"a sum that was asked and did not go round", "%i: i64, %o: i1 = addo.u %x, %y\n$1 = trapif %o, $s code=1\n%c: i1 = icmp.ult %i, %x\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"a sum that was asked: its bit itself", "%i: i64, %o: i1 = addo.u %x, %y\n%c: i1 = icmp.ult %i, %x\n$3 = trapif %c, $s code=1\n", "+"},
+        {"a difference that was asked", "%i: i64, %o: i1 = subo.u %x, %y\n$1 = trapif %o, $s code=1\n%c: i1 = icmp.ugt %i, %x\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"x + y may go round", "%i: i64 = add %x, %y\n%c: i1 = icmp.ult %i, %x\n$3 = trapif %c, $s code=1\n", "+"},
+        {"the arm where x is at most y", "%b: i1 = icmp.ule %x, %y\n$3 = if %b {\n%c: i1 = icmp.ugt %x, %y\n$1 = trapif %c, $s code=1\n%d: i1 = icmp.uge %x, %y\n$2 = trapif %d, $1 code=2\nyield $2\n} else {\nyield $s\n}\n", "-+"},
+        {"the product of two bits is not its overflow", "%i: i1, %o: i1 = mulo.u %lt, %e\n$3 = trapif %i, $s code=1\n", "+"},
+        {"the sum of two bits is not its overflow", "fact %lt lo=0 hi=0 cert=1\n%i: i1, %o: i1 = addo.u %lt, %e\n$3 = trapif %i, $s code=1\n", "+"},
+        {"a sum of two bits that is 0 may have gone round", "%i: i1, %o: i1 = addo.u %lt, %e\n$1 = trapif %i, $s code=1\n%c: i1 = icmp.ult %i, %e\n$3 = trapif %c, $1 code=2\n", "++"},
+        {"a signed sum says nothing", "%i: i64, %o: i1 = addo.s %x, %y\n$1 = trapif %o, $s code=1\n%c: i1 = icmp.ult %i, %x\n$3 = trapif %c, $1 code=2\n", "++"},
+        {"subo of what is not above", "%b: i1 = icmp.ugt %y, %x\n$1 = trapif %b, $s code=1\n%i: i64, %o: i1 = subo.u %x, %y\n$3 = trapif %o, $1 code=2\n", "+-"},
+        {"addo of an x that is below something", "%b: i1 = icmp.uge %x, %y\n$1 = trapif %b, $s code=1\n%i: i64, %o: i1 = addo.u %x, %one\n$3 = trapif %o, $1 code=2\n", "+-"},
+        {"addo of 2 to an x that is below something", "%b: i1 = icmp.uge %x, %y\n$1 = trapif %b, $s code=1\n%i: i64, %o: i1 = addo.u %x, %two\n$3 = trapif %o, $1 code=2\n", "++"},
+        {"addo of two with facts", "fact %x lo=0 hi=0x7fffffffffffffff cert=1\nfact %y lo=0 hi=0x8000000000000000 cert=2\n%i: i64, %o: i1 = addo.u %x, %y\n$3 = trapif %o, $s code=1\n", "-"},
+        {"addo of two with facts, one too far", "fact %x lo=0 hi=0x8000000000000000 cert=1\nfact %y lo=0 hi=0x8000000000000000 cert=2\n%i: i64, %o: i1 = addo.u %x, %y\n$3 = trapif %o, $s code=1\n", "+"},
+        {"mulo of two with facts", "fact %x lo=0 hi=0xffffffff cert=1\nfact %y lo=0 hi=0x100000001 cert=2\n%i: i64, %o: i1 = mulo.u %x, %y\n$3 = trapif %o, $s code=1\n", "-"},
+        {"mulo of two with facts, one too far", "fact %x lo=0 hi=0x100000000 cert=1\nfact %y lo=0 hi=0x100000000 cert=2\n%i: i64, %o: i1 = mulo.u %x, %y\n$3 = trapif %o, $s code=1\n", "+"},
+        {"the product of a mulo is not its bit", "fact %x lo=0 hi=3 cert=1\nfact %y lo=0 hi=3 cert=2\n%i: i64, %o: i1 = mulo.u %x, %y\n%c: i1 = icmp.eq %i, %zero\n$3 = trapif %c, $s code=1\n", "+"},
+        {"a fact past the end says nothing", "fact %x lo=-1 hi=5 cert=1\n%c: i1 = icmp.ugt %x, %five\n$3 = trapif %c, $s code=1\n", "+"},
+        {"a fact in one arm", "$2 = if %e {\nfact %x lo=0 hi=3 cert=1\nyield $s\n} else {\nyield $s\n}\n%c: i1 = icmp.ugt %x, %five\n$3 = trapif %c, $2 code=1\n", "+"},
+        {"a lower bound", "fact %x lo=6 hi=-1 cert=1\n%c: i1 = icmp.ule %x, %five\n$3 = trapif %c, $s code=1\n", "-"},
+        {"a lower bound that is not enough", "fact %x lo=5 hi=-1 cert=1\n%c: i1 = icmp.ule %x, %five\n$3 = trapif %c, $s code=1\n", "+"},
+        {"what a remainder is below", "%y1: i64 = or %y, %one\n%q: i64, $1 = rem.u %x, %y1, $s\n%c: i1 = icmp.uge %q, %y1\n$3 = trapif %c, $1 code=1\n", "-"},
+        {"a remainder is not below less", "%y1: i64 = or %y, %one\n%q: i64, $1 = rem.u %x, %y1, $s\n%i: i64 = add %q, %one\n%c: i1 = icmp.uge %i, %y1\n$3 = trapif %c, $1 code=1\n", "+"},
+        {"a signed remainder", "%y1: i64 = or %y, %one\n%q: i64, $1 = rem.s %x, %y1, $s\n%c: i1 = icmp.uge %q, %y1\n$3 = trapif %c, $1 code=1\n", "+"},
+        {"a quotient", "%y1: i64 = or %y, %one\n%q: i64, $1 = div.u %x, %y1, $s\n%c: i1 = icmp.ugt %q, %x\n$3 = trapif %c, $1 code=1\n", "-"},
+        {"and", "%q: i64 = and %x, %y\n%c: i1 = icmp.ugt %q, %x\n$1 = trapif %c, $s code=1\n%d: i1 = icmp.ugt %q, %y\n$3 = trapif %d, $1 code=2\n", "--"},
+        {"or", "%q: i64 = or %x, %y\n%c: i1 = icmp.ult %q, %x\n$1 = trapif %c, $s code=1\n%d: i1 = icmp.ult %q, %y\n$3 = trapif %d, $1 code=2\n", "--"},
+        {"a shift down", "%k: i64 = const 60\n%q: i64 = shr.u %x, %k\n%f: i64 = const 15\n%c: i1 = icmp.ugt %q, %f\n$3 = trapif %c, $s code=1\n", "-"},
+        {"a shift down by one less", "%k: i64 = const 59\n%q: i64 = shr.u %x, %k\n%f: i64 = const 15\n%c: i1 = icmp.ugt %q, %f\n$3 = trapif %c, $s code=1\n", "+"},
+        {"a signed shift down", "%k: i64 = const 60\n%q: i64 = shr.s %x, %k\n%f: i64 = const 15\n%c: i1 = icmp.ugt %q, %f\n$3 = trapif %c, $s code=1\n", "+"},
+        {"a zext keeps the number", "%n: i8 = trunc %x\n%w: i64 = zext %n\n%f: i64 = const 255\n%c: i1 = icmp.ugt %w, %f\n$3 = trapif %c, $s code=1\n", "-"},
+        {"a sext does not", "%n: i8 = trunc %x\n%w: i64 = sext %n\n%f: i64 = const 255\n%c: i1 = icmp.ugt %w, %f\n$3 = trapif %c, $s code=1\n", "+"},
+        {"a trunc of what fits", "fact %x lo=0 hi=255 cert=1\n%n: i8 = trunc %x\n%w: i64 = zext %n\n%c: i1 = icmp.ne %w, %x\n$3 = trapif %c, $s code=1\n", "-"},
+        {"a trunc of what does not", "fact %x lo=0 hi=256 cert=1\n%n: i8 = trunc %x\n%w: i64 = zext %n\n%c: i1 = icmp.ne %w, %x\n$3 = trapif %c, $s code=1\n", "+"},
+        {"signed, both known not to be negative", "fact %x lo=0 hi=9 cert=1\nfact %y lo=0 hi=0x7fffffffffffffff cert=2\n%b: i1 = icmp.sge %x, %y\n$1 = trapif %b, $s code=1\n%c: i1 = icmp.uge %x, %y\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"signed, one may be negative", "fact %x lo=0 hi=9 cert=1\nfact %y lo=0 hi=0x8000000000000000 cert=2\n%b: i1 = icmp.slt %y, %x\n$1 = trapif %b, $s code=1\n%c: i1 = icmp.ult %y, %x\n$3 = trapif %c, $1 code=2\n", "++"},
+        {"a signed check that says nothing of the unsigned", "%b: i1 = icmp.sge %x, %y\n$1 = trapif %b, $s code=1\n%c: i1 = icmp.uge %x, %y\n$3 = trapif %c, $1 code=2\n", "++"},
+        {"not equal, and at most: below", "%b: i1 = icmp.ugt %x, %y\n$1 = trapif %b, $s code=1\n%d: i1 = icmp.eq %x, %y\n$2 = trapif %d, $1 code=2\n%c: i1 = icmp.uge %x, %y\n$3 = trapif %c, $2 code=3\n", "++-"},
+        {"equal", "%b: i1 = icmp.ne %x, %y\n$1 = trapif %b, $s code=1\n%c: i1 = icmp.ne %y, %x\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"neither of an or", "%b: i1 = icmp.uge %x, %y\n%d: i1 = icmp.uge %y, %z\n%o: i1 = or %b, %d\n$1 = trapif %o, $s code=1\n%c: i1 = icmp.uge %x, %z\n$3 = trapif %c, $1 code=2\n", "+-"},
+        {"not both of an and", "%b: i1 = icmp.uge %x, %y\n%d: i1 = icmp.uge %y, %z\n%o: i1 = and %b, %d\n$1 = trapif %o, $s code=1\n%c: i1 = icmp.uge %x, %z\n$3 = trapif %c, $1 code=2\n", "++"},
+        {"an or with one side open", "%b: i1 = icmp.uge %x, %y\n$1 = trapif %b, $s code=1\n%o: i1 = or %b, %e\n$3 = trapif %o, $1 code=2\n", "++"},
+        {"an and with one side false", "%b: i1 = icmp.uge %x, %y\n$1 = trapif %b, $s code=1\n%o: i1 = and %e, %b\n$3 = trapif %o, $1 code=2\n", "+-"},
+        {"a counter below its end", "$3 = loop (%i: i64 = %zero, $l = $s) {\n$m = block {\n%h: i1 = icmp.ult %i, %y\nif %h {\n%c: i1 = icmp.uge %i, %y\n$k = trapif %c, $l code=1\nexit 1, $k\n} else {\nyield\n}\nexit 1, $l\n}\n%j: i64 = add %i, %one\nnext %j, $m\n}\n", "-"},
+        {"a counter against another end", "$3 = loop (%i: i64 = %zero, $l = $s) {\n$m = block {\n%h: i1 = icmp.ult %i, %y\nif %h {\n%c: i1 = icmp.uge %i, %z\n$k = trapif %c, $l code=1\nexit 1, $k\n} else {\nyield\n}\nexit 1, $l\n}\n%j: i64 = add %i, %one\nnext %j, $m\n}\n", "+"},
+        {"a stack that grows only below its end", "$3 = loop (%i: i64 = %zero, %p: i64 = %zero, $l = $s) {\n%h: i1 = icmp.uge %i, %five\nif %h {\nexit 1, $l\n} else {\nyield\n}\n%q: i64, $m = block {\n%b: i1 = icmp.eq %i, %two\nif %b {\n%w: i1 = icmp.ult %p, %y\nif %w {\n%u: i64 = add %p, %one\nexit 2, %u, $l\n} else {\nyield\n}\nyield\n} else {\nyield\n}\n%t: i1 = icmp.eq %p, %zero\nif %t {\nexit 1, %p, $l\n} else {\nyield\n}\n%o: i64 = sub %p, %one\n%c: i1 = icmp.uge %o, %y\n$k = trapif %c, $l code=1\nyield %o, $k\n}\n%j: i64 = add %i, %one\nnext %j, %q, $m\n}\n", "-"},
+        {"a stack that grows by two", "$3 = loop (%i: i64 = %zero, %p: i64 = %zero, $l = $s) {\n%h: i1 = icmp.uge %i, %five\nif %h {\nexit 1, $l\n} else {\nyield\n}\n%q: i64, $m = block {\n%b: i1 = icmp.eq %i, %two\nif %b {\n%w: i1 = icmp.ult %p, %y\nif %w {\n%u: i64 = add %p, %two\nexit 2, %u, $l\n} else {\nyield\n}\nyield\n} else {\nyield\n}\n%t: i1 = icmp.eq %p, %zero\nif %t {\nexit 1, %p, $l\n} else {\nyield\n}\n%o: i64 = sub %p, %one\n%c: i1 = icmp.uge %o, %y\n$k = trapif %c, $l code=1\nyield %o, $k\n}\n%j: i64 = add %i, %one\nnext %j, %q, $m\n}\n", "+"},
+        {"a stack that begins anywhere", "$3 = loop (%i: i64 = %zero, %p: i64 = %x, $l = $s) {\n%h: i1 = icmp.uge %i, %five\nif %h {\nexit 1, $l\n} else {\nyield\n}\n%q: i64, $m = block {\n%b: i1 = icmp.eq %i, %two\nif %b {\n%w: i1 = icmp.ult %p, %y\nif %w {\n%u: i64 = add %p, %one\nexit 2, %u, $l\n} else {\nyield\n}\nyield\n} else {\nyield\n}\n%t: i1 = icmp.eq %p, %zero\nif %t {\nexit 1, %p, $l\n} else {\nyield\n}\n%o: i64 = sub %p, %one\n%c: i1 = icmp.uge %o, %y\n$k = trapif %c, $l code=1\nyield %o, $k\n}\n%j: i64 = add %i, %one\nnext %j, %q, $m\n}\n", "+"},
+    };
+    static const uint64_t v[] = {0, 1, 2, 3, 5, 6, 0x7fffffffffffffff, 0x8000000000000000, 0xfffffffffffffffe, UINT64_MAX};
+    enum { NV = sizeof v / sizeof v[0] };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[2048];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\ntrap 1 \"one\" exit=1\ntrap 2 \"two\" exit=2\ntrap 3 \"three\" exit=3\n"
+                 "func @f(%%x: i64, %%y: i64, $s) -> (i64, st) {\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%two: i64 = const 2\n%%five: i64 = const 5\n"
+                 "%%z: i64 = xor %%y, %%two\n%%e: i1 = icmp.eq %%y, %%one\n%%lt: i1 = icmp.ult %%x, %%y\n"
+                 "%sreturn %%x, $3\n}\n", t[k].body);
+        g_mod orig, m;
+        bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: order: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"order", true, g_pass_order, false}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        char stay[8] = "";
+        uint32_t left = 0, len = 0;
+        for (uint32_t n = 0, j = 0; n < orig.nodes.len && len < 7; n++) {
+            const g_nodeinfo *was = g_mod_node(&orig, (g_node){n});
+            if (was->op != G_TRAPIF) continue;
+            while (j < m.nodes.len && g_mod_node(&m, (g_node){j})->op != G_TRAPIF) j++;
+            const bool same = j < m.nodes.len && g_mod_node(&m, (g_node){j})->aux == was->aux;
+            stay[len++] = same ? '+' : '-';
+            left += same;
+            j += same;
+        }
+        if (strcmp(stay, t[k].stay) != 0) fprintf(stderr, "pass_test: order: %s: '%s', want '%s'\n", t[k].what, stay, t[k].stay);
+        CHECK(strcmp(stay, t[k].stay) == 0);
+        CHECK(count_op(&m, G_TRAPIF) == left && m.drops.len == len - left);
+        for (uint32_t i = 0; i < m.drops.len; i++) CHECK(((const g_dropinfo *)g_vec_at(&m.drops, i))->why == G_DROP_ORDER);
+        for (size_t i = 0; i < (size_t)NV * NV; i++) {
+            const uint64_t was = ending(&orig, "f", v[i / NV], v[i % NV]);
+            if (was != ~0ull) CHECK(was == ending(&m, "f", v[i / NV], v[i % NV]));
+        }
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
+/* Remainders the order of values decides ("order" alone), and checks of several things ("apart" alone).
+ * `left`: the remainders, or checks, after it; `made`: the selects; `gone`: the checks "order" leaves out. */
+static void test_ring_apart(void) {
+#define RING(add) "%n: i1 = icmp.eq %y, %zero\n$1 = trapif %n, $s code=1\n%b: i64 = rem.u.nt %x, %y\n$2 = loop (%i: i64 = %b, %k: i64 = %zero, $l = $1) {\n" \
+    "%h: i1 = icmp.uge %k, %five\nif %h {\n$e = store %out, %i, $l align=8\nexit 1, $e\n} else {\nyield\n}\n%j: i64 = add %i, " add "\n%m: i64 = rem.u.nt %j, %y\n%o: i64 = add %k, %one\nnext %m, %o, $l\n}\n%r: i64, $9 = load %out, $2 align=8\n"
+    static const struct { const char *what, *body; bool rem; uint32_t left, made, gone; } t[] = {
+        {"x below y", "%c: i1 = icmp.uge %x, %y\n$1 = trapif %c, $s code=1\n%r: i64, $2 = rem.u %x, %y, $1\n$9 = trapif %e, $2 code=2\n", true, 0, 0, 0},
+        {"x at most y, by the one that asks for 0", "%n: i1 = icmp.eq %y, %zero\n$1 = trapif %n, $s code=1\n%c: i1 = icmp.ugt %x, %y\n$2 = trapif %c, $1 code=2\n%r: i64, $9 = rem.u %x, %y, $2\n", true, 0, 1, 0},
+        {"x at most y, which may be 0", "%c: i1 = icmp.ugt %x, %y\n$1 = trapif %c, $s code=1\n%r: i64, $9 = rem.u %x, %y, $1\n", true, 1, 0, 0},
+        {"x at most y", "%n: i1 = icmp.eq %y, %zero\n$1 = trapif %n, $s code=1\n%c: i1 = icmp.ugt %x, %y\n$9 = trapif %c, $1 code=2\n%r: i64 = rem.u.nt %x, %y\n", true, 0, 1, 0},
+        {"x at most y + 1", "%n: i1 = icmp.uge %y, %big\n$1 = trapif %n, $s code=1\n%q: i64 = add %y, %one\n%c: i1 = icmp.ugt %x, %q\n%f: i1 = icmp.eq %y, %zero\n%d: i1 = or %c, %f\n$9 = trapif %d, $1 code=2\n%r: i64 = rem.u.nt %x, %y\n", true, 1, 0, 0},
+        {"a place in a ring", RING("%one"), true, 1, 1, 0},
+        {"a place in a ring, two on", RING("%two"), true, 2, 0, 0},
+        {"what the select gives is below y", "%n: i1 = icmp.eq %y, %zero\n$1 = trapif %n, $s code=1\n%c: i1 = icmp.ugt %x, %y\n$2 = trapif %c, $1 code=2\n%q: i1 = icmp.eq %x, %y\n%r: i64 = select %q, %zero, %x\n%w: i1 = icmp.uge %r, %y\n$9 = trapif %w, $2 code=3\n", true, 0, 1, 1},
+        {"what it gives may be y, a 0", "%c: i1 = icmp.ugt %x, %y\n$2 = trapif %c, $s code=2\n%q: i1 = icmp.eq %x, %y\n%r: i64 = select %q, %zero, %x\n%w: i1 = icmp.uge %r, %y\n$9 = trapif %w, $2 code=3\n", true, 0, 1, 0},
+        {"two things", "%c: i1 = icmp.ugt %x, %y\n%d: i1 = icmp.eq %x, %five\n%o: i1 = or %c, %d\n$9 = trapif %o, $s code=1\n%r: i64 = add %x, %one\n", false, 2, 0, 0},
+        {"four things", "%c: i1 = icmp.ugt %x, %y\n%d: i1 = icmp.eq %x, %five\n%f: i1 = icmp.eq %y, %two\n%o: i1 = or %c, %d\n%p: i1 = or %e, %f\n%q: i1 = or %o, %p\n$9 = trapif %q, $s code=1\n%r: i64 = add %x, %one\n", false, 4, 0, 0},
+        {"five things", "%c: i1 = icmp.ugt %x, %y\n%d: i1 = icmp.eq %x, %five\n%f: i1 = icmp.eq %y, %two\n%g: i1 = icmp.eq %y, %zero\n%o: i1 = or %c, %d\n%p: i1 = or %e, %f\n%q: i1 = or %o, %p\n%h: i1 = or %g, %q\n$9 = trapif %h, $s code=1\n%r: i64 = add %x, %one\n", false, 1, 0, 0},
+        {"two things, and then five", "%c: i1 = icmp.ugt %x, %y\n%d: i1 = icmp.eq %x, %five\n%f: i1 = icmp.eq %y, %two\n%g: i1 = icmp.eq %y, %zero\n%o: i1 = or %c, %d\n$1 = trapif %o, $s code=2\n%p: i1 = or %e, %f\n%q: i1 = or %o, %p\n%h: i1 = or %g, %q\n$9 = trapif %h, $1 code=1\n%r: i64 = add %x, %one\n", false, 3, 0, 0},
+        {"both of two", "%c: i1 = icmp.ugt %x, %y\n%d: i1 = icmp.eq %x, %five\n%o: i1 = and %c, %d\n$9 = trapif %o, $s code=1\n%r: i64 = add %x, %one\n", false, 1, 0, 0},
+    };
+#undef RING
+    static const uint64_t v[] = {0, 1, 2, 3, 4, 5, 6, 7, 0x8000000000000000, 0xfffffffffffffffe, UINT64_MAX};
+    enum { NV = sizeof v / sizeof v[0] };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[2048];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\ntrap 1 \"one\" exit=1\ntrap 2 \"two\" exit=2\ntrap 3 \"three\" exit=3\n"
+                 "func @f(%%x: i64, %%y: i64, $s0) -> (i64, st) {\n%%out: ptr, $s = slot $s0 size=8 align=8\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%two: i64 = const 2\n%%five: i64 = const 5\n"
+                 "%%big: i64 = const 99\n%%e: i1 = icmp.eq %%y, %%one\n%sreturn %%r, $9\n}\n", t[k].body);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: ring: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"order", true, g_pass_order, G_PASS_EVERY}, {"apart", false, g_pass_apart, G_PASS_EVERY}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, &list[t[k].rem ? 0 : 1], 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        const uint32_t left = count_op(&m, t[k].rem ? G_REM_U : G_TRAPIF), made = count_op(&m, G_SELECT);
+        if (left != t[k].left || made != t[k].made) fprintf(stderr, "pass_test: ring: %s: %u left, %u made\n", t[k].what, left, made);
+        CHECK(left == t[k].left && made == t[k].made);
+        CHECK(!t[k].rem || count_op(&orig, G_TRAPIF) - count_op(&m, G_TRAPIF) == t[k].gone);
+        for (size_t i = 0; i < (size_t)NV * NV; i++) CHECK(ending(&orig, "f", v[i / NV], v[i % NV]) == ending(&m, "f", v[i / NV], v[i % NV]));
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
+/* A sum made on the ways that ask for it is not put back: "late" comes once, behind the last round. */
+static void test_after(void) {
+    static const char text[] =
+        "gir 1 ptrbits=64\nfunc @f(%x: i64, %y: i64, $s) -> (i64, st) {\n%z: i64 = const 0\n%o: i64 = const 1\n"
+        "%r: i64, $e = loop (%i: i64 = %x, %k: i64 = %z, $l = $s) {\n%h: i1 = icmp.uge %k, %y\nif %h {\nexit 1, %i, $l\n} else {\nyield\n}\n"
+        "%n: i64, $m = block {\n%j: i64 = add %i, %o\n%c: i1 = icmp.eq %i, %y\nif %c {\nexit 1, %j, $l\n} else {\nyield\n}\n"
+        "%d: i1 = icmp.ugt %k, %i\nif %d {\nexit 1, %j, $l\n} else {\nyield\n}\nyield %k, $l\n}\n%q: i64 = add %k, %o\nnext %n, %q, $m\n}\nreturn %r, $e\n}\n";
+    g_mod orig, m;
+    const bool ok = load_text(&orig, text) && load_text(&m, text);
+    CHECK(ok);
+    if (!ok) return;
+    const g_pass list[] = {{"late", false, g_pass_late, G_PASS_AFTER}, {"aegraph", false, g_pass_aegraph, G_PASS_EVERY}};
+    g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+    g_pass_stats st;
+    CHECK(g_pass_run_list(&m, list, 2, &opts, nullptr, &st) == G_OK && !st.hit_limit && st.rounds < 4);
+    CHECK(count_op(&orig, G_ADD) == 2 && count_op(&m, G_ADD) == 3);
+    for (uint64_t x = 0; x < 6; x++)
+        for (uint64_t y = 0; y < 6; y++) CHECK(ending(&orig, "f", x, y) == ending(&m, "f", x, y));
+    opts.max_rounds = 1; /* stopped before nothing changes: it comes all the same */
+    const uint32_t was = count_op(&m, G_ADD);
+    CHECK(g_pass_run_list(&m, list, 2, &opts, nullptr, &st) == G_OK && st.hit_limit && st.rounds == 1 && count_op(&m, G_ADD) == was);
+    g_mod_free(&orig);
+    g_mod_free(&m);
 }
 
 /* A check goes by the facts of an i8 and of what it is compared with exactly when no pair of values
@@ -1386,6 +1699,51 @@ static void test_inline_once(void) {
     }
 }
 
+/* A small function with two or three calls of itself is copied into itself: `left`: its calls of itself then. */
+static void test_inline_self(void) {
+    static const struct { const char *what; int calls, more; const char *extra; bool tail; uint32_t left; } t[] = {
+        {"two calls, small", 2, 0, "", false, 8},
+        {"two calls, larger", 2, 20, "", false, 4},
+        {"two calls, too large", 2, 40, "", false, 2},
+        {"three calls, small", 3, 0, "", false, 9},
+        {"one call", 1, 0, "", false, 1},
+        {"four calls", 4, 0, "", false, 4},
+        {"slots", 2, 0, "%p: ptr, $a = slot $c size=8 align=8\n$b = store %p, %x, $a align=8 volatile\n", false, 2},
+        {"a tail call of itself", 2, 0, "", true, 2},
+    };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        static char text[16384];
+        size_t n = (size_t)snprintf(text, sizeof text,
+                                    "gir 1 ptrbits=64\ntrap 1 \"big\" exit=1\nfunc @f(%%x: i64, $s) -> (i64, st) {\n%%one: i64 = const 1\n%%three: i64 = const 3\n%%lim: i64 = const 900\n"
+                                    "%%b: i1 = icmp.ugt %%x, %%lim\n$c = trapif %%b, $s code=1\n%%d: i1 = icmp.ule %%x, %%one\nif %%d {\nreturn %%x, $c\n} else {\nyield\n}\n%%v0: i64 = add %%x, %%three\n%s",
+                                    t[k].extra);
+        for (int i = 0; i < t[k].more; i++) n += (size_t)snprintf(text + n, sizeof text - n, "%%v%d: i64 = %s %%v%d, %%%s\n", i + 1, i % 2 ? "xor" : "mul", i, i % 2 ? "x" : "v0");
+        n += (size_t)snprintf(text + n, sizeof text - n, "%%r0: i64 = add %%v%d, %%one\n", t[k].more);
+        char state[16];
+        snprintf(state, sizeof state, "%s", *t[k].extra ? "b" : "c");
+        for (int i = 0; i < t[k].calls; i++) {
+            n += (size_t)snprintf(text + n, sizeof text - n, "%%k%d: i64 = const %d\n%%a%d: i64 = div.u.nt %%x, %%k%d\n%%c%d: i64, $t%d = call @f(%%a%d, $%s)\n%%r%d: i64 = xor %%r%d, %%c%d\n",
+                                  i, i + 2, i, i, i, i, i, state, i + 1, i, i);
+            snprintf(state, sizeof state, "t%d", i);
+        }
+        if (t[k].tail) {
+            n += (size_t)snprintf(text + n, sizeof text - n, "%%y: i64 = shr.u %%r%d, %%three\n%%m: i64 = and %%y, %%one\n", t[k].calls);
+            snprintf(text + n, sizeof text - n, "tailcall @f(%%m, $t%d)\n}\n", t[k].calls - 1);
+        } else snprintf(text + n, sizeof text - n, "return %%r%d, $t%d\n}\n", t[k].calls, t[k].calls - 1);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: self: %s\n%s", t[k].what, text); continue; }
+        inline_only(&m); /* until nothing changes: a second round must not copy again */
+        const uint32_t left = op_in(&m, "f", G_CALL);
+        if (left != t[k].left) fprintf(stderr, "pass_test: self: %s: %u calls left, want %u\n", t[k].what, left, t[k].left);
+        CHECK(left == t[k].left);
+        for (uint64_t x = 0; x < 1000; x += x < 40 ? 1 : 61) CHECK(run1(&orig, "f", x, 0) == run1(&m, "f", x, 0)); /* past 900 it traps */
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
 /* The "late" pass: `moved`: whether %j goes to the ways out that ask for it. */
 static void test_late(void) {
     static const struct { const char *what, *body; bool moved; } t[] = {
@@ -1423,6 +1781,205 @@ static void test_late(void) {
     }
 }
 
+/* The pass "lanes" alone. Each loop goes over rows at %d, %a and %b, %a being %x bytes from %d: its rounds and what it
+ * leaves are to be the same, however many and wherever the rows lie. `way`: L lanes, C a memcpy, - left alone. */
+static void test_lanes(void) {
+#define TOP "%q: i1 = icmp.uge %i, %n\nif %q {\nexit 1, %i, %g, $l\n} else {\nyield\n}\n"
+#define READ(v, row) "%p" v ": ptr = ptradd " row ", %i\n%" v ": i8, $" v " = load %p" v ", "
+#define WRITE(v, st) "%pd: ptr = ptradd %d, %i\n$w = store %pd, " v ", " st " align=1\n"
+#define GO(g, st) "%j: i64 = add %i, %one\nnext %j, " g ", " st "\n"
+    static const struct { const char *what, *begin, *body; char way; } t[] = {
+        {"one row with another", nullptr, TOP READ("u", "%a") "$l align=1\n" READ("v", "%b") "$u align=1\n%e: i8 = xor %u, %v\n" WRITE("%e", "$v") GO("%g", "$w"), 'L'},
+        {"a row and a number", nullptr, TOP READ("u", "%d") "$l align=1\n%e: i8 = add %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"a row less another", nullptr, TOP READ("u", "%a") "$l align=1\n" READ("v", "%b") "$u align=1\n%u6: i64 = zext %u\n%v6: i64 = zext %v\n%e6: i64 = sub %u6, %v6\n%e: i8 = trunc %e6\n" WRITE("%e", "$v") GO("%g", "$w"), 'L'},
+        {"a row copied", nullptr, TOP READ("u", "%a") "$l align=1\n" WRITE("%u", "$u") GO("%g", "$w"), 'C'},
+        {"a row copied by way of a wider number", nullptr, TOP READ("u", "%a") "$l align=1\n%u6: i64 = zext %u\n%e: i8 = trunc %u6\n" WRITE("%e", "$u") GO("%g", "$w"), 'C'},
+        {"one number written", nullptr, TOP WRITE("%k8", "$l") GO("%g", "$w"), 'L'},
+        {"all or-ed", nullptr, TOP READ("u", "%a") "$l align=1\n%u6: i64 = zext %u\n%h: i64 = or %g, %u6\n" GO("%h", "$u"), 'L'},
+        {"all xor-ed", nullptr, TOP READ("u", "%a") "$l align=1\n%u6: i64 = zext %u\n%h: i64 = xor %u6, %g\n" GO("%h", "$u"), 'L'},
+        {"what differs, or-ed", nullptr, TOP READ("u", "%a") "$l align=1\n" READ("v", "%b") "$u align=1\n%e: i8 = xor %u, %v\n%u6: i64 = zext %e\n%h: i64 = or %g, %u6\n" GO("%h", "$v"), 'L'},
+        {"words added up", nullptr, TOP "%i8: i64 = shl %i, %three\n%pu: ptr = ptradd %a, %i8\n%u: i64, $u = load %pu, $l align=1\n%h: i64 = add %g, %u\n" GO("%h", "$u"), 'L'},
+        {"words and a number", nullptr, TOP "%i8: i64 = mul %i, %eight\n%pu: ptr = ptradd %a, %i8\n%u: i64, $u = load %pu, $l align=1\n%e: i64 = and %u, %k\n%pd: ptr = ptradd %d, %i8\n$w = store %pd, %e, $u align=1\n" GO("%g", "$w"), 'L'},
+        {"halves of words", nullptr, TOP "%i8: i64 = shl %i, %one\n%pu: ptr = ptradd %a, %i8\n%u: i16, $u = load %pu, $l align=1\n%k16: i16 = trunc %k\n%e: i16 = add %u, %k16\n%pd: ptr = ptradd %d, %i8\n$w = store %pd, %e, $u align=1\n" GO("%g", "$w"), 'L'},
+        {"a check that comes later", nullptr, TOP "%c: i1 = icmp.uge %i, %k19\n$c = trapif %c, $l code=1\n" READ("u", "%a") "$c align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"a sum checked", nullptr, TOP "%o: i64, %v: i1 = addo.u %i, %z\n$c = trapif %v, $l code=1\n" READ("u", "%a") "$c align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"until a sum passes 2^64", nullptr, TOP "%m21: i64 = const -21\n%o: i64, %v: i1 = addo.u %i, %m21\nif %v {\nexit 1, %o, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"a sum from a number on", nullptr, TOP "%o: i64, %v: i1 = addo.u %i, %k19\n$c = trapif %v, $l code=1\n%y: i1 = icmp.uge %o, %k40\n$y = trapif %y, $c code=2\n" READ("u", "%a") "$y align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"a condition that does not change", nullptr, TOP "%c: i1 = icmp.ugt %x, %k19\nif %c {\nexit 1, %one, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"up to and with n", nullptr, "%q: i1 = icmp.ugt %i, %n\nif %q {\nexit 1, %i, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"until i is n", nullptr, "%q: i1 = icmp.eq %n, %i\nif %q {\nexit 1, %i, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"below n with a sign", nullptr, "%q: i1 = icmp.sge %i, %n\nif %q {\nexit 1, %i, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"n that falls", "%g", "%q: i1 = icmp.eq %g, %z\nif %q {\nexit 1, %i, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") "%h: i64 = sub %g, %one\n" GO("%h", "$w"), 'L'},
+        {"twenty of them", nullptr, "%q: i1 = icmp.uge %i, %k20\nif %q {\nexit 1, %i, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), 'L'},
+        {"three of them", nullptr, "%q: i1 = icmp.uge %i, %three\nif %q {\nexit 1, %i, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), '-'},
+        {"the byte after", nullptr, TOP "%i1: i64 = add %i, %one\n%pu: ptr = ptradd %d, %i1\n%u: i8, $u = load %pu, $l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), '-'},
+        {"bytes added up", nullptr, TOP READ("u", "%a") "$l align=1\n%u6: i64 = zext %u\n%h: i64 = add %g, %u6\n" GO("%h", "$u"), '-'},
+        {"all and-ed with zeros above", nullptr, TOP READ("u", "%a") "$l align=1\n%u6: i64 = zext %u\n%h: i64 = and %g, %u6\n" GO("%h", "$u"), '-'},
+        {"with its sign", nullptr, TOP READ("u", "%a") "$l align=1\n%u6: i64 = sext %u\n%h: i64 = or %g, %u6\n" GO("%h", "$u"), '-'},
+        {"a product", nullptr, TOP READ("u", "%a") "$l align=1\n%e: i8 = mul %u, %u\n" WRITE("%e", "$u") GO("%g", "$w"), '-'},
+        {"the counter written", nullptr, TOP "%e: i8 = trunc %i\n" WRITE("%e", "$l") GO("%g", "$w"), '-'},
+        {"every other byte", nullptr, TOP "%i2: i64 = shl %i, %one\n%pu: ptr = ptradd %a, %i2\n%u: i8, $u = load %pu, $l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), '-'},
+        {"what was gathered written", nullptr, TOP READ("u", "%a") "$l align=1\n%u6: i64 = zext %u\n%h: i64 = xor %g, %u6\n%e: i8 = trunc %h\n" WRITE("%e", "$u") GO("%h", "$w"), '-'},
+        {"until a byte is 0", nullptr, TOP READ("u", "%a") "$l align=1\n%c: i1 = icmp.eq %u, %z8\nif %c {\nexit 1, %i, %g, $u\n} else {\nyield\n}\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), '-'},
+        {"volatile", nullptr, TOP READ("u", "%a") "$l align=1 volatile\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), '-'},
+        {"a condition no round has", nullptr, TOP "%c: i1 = icmp.eq %one, %one\nif %c {\nexit 1, %one, %g, $l\n} else {\nyield\n}\n" READ("u", "%a") "$l align=1\n%e: i8 = xor %u, %k8\n" WRITE("%e", "$u") GO("%g", "$w"), '-'},
+    };
+    static const char *const at[] = {"0", "5", "-5", "16", "-1", "190"};
+    enum { AT = sizeof at / sizeof at[0] };
+    for (size_t c = 0; c < (AT + 1) * sizeof t / sizeof t[0]; c++) {
+        const size_t k = c / (AT + 1), far = c % (AT + 1);
+        const bool own = far == AT; /* with a memcpy of the module's own */
+        char text[4096];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\ntrap 1 \"one\" exit=9\ntrap 2 \"two\" exit=9\n%s"
+                 "func @f(%%d: ptr, %%a: ptr, %%b: ptr, %%n: i64, %%k: i64, %%x: i64, $s) -> (i64, st) {\n%%z: i64 = const 0\n%%one: i64 = const 1\n"
+                 "%%three: i64 = const 3\n%%eight: i64 = const 8\n%%k19: i64 = const 19\n%%k20: i64 = const 20\n%%k40: i64 = const 40\n%%z8: i8 = const 0\n%%k8: i8 = trunc %%k\n"
+                 "%%r: i64, %%y1: i64, $e = loop (%%i: i64 = %%z, %%g: i64 = %s, $l = $s) {\n%s}\n%%y2: i64 = mul %%y1, %%k19\n%%y3: i64 = add %%y2, %%r\nreturn %%y3, $e\n}\n"
+                 "func @t(%%n: i64, %%k: i64, $s) -> (i64, st) {\n  %%o: ptr, $a = slot $s size=700 align=16\n  %%z: i64 = const 0\n  %%one: i64 = const 1\n  %%k31: i64 = const 31\n"
+                 "  %%len: i64 = const 700\n  %%x: i64 = const %s\n  %%k100: i64 = const 100\n  %%k280: i64 = const 280\n"
+                 "  $b = loop (%%fi: i64 = %%z, %%fv: i64 = %%k31, $fl = $a) {\n    %%fat: ptr = ptradd %%o, %%fi\n    %%fv8: i8 = trunc %%fv\n    $fm = store %%fat, %%fv8, $fl align=1\n"
+                 "    %%fw: i64 = mul %%fv, %%k31\n    %%fu: i64 = add %%fw, %%fi\n    %%fj: i64 = add %%fi, %%one\n    %%fq: i1 = icmp.uge %%fj, %%len\n    if %%fq {\n      exit 1, $fm\n    } else {\n      yield\n    }\n    next %%fj, %%fu, $fm\n  }\n"
+                 "  %%d: ptr = ptradd %%o, %%k100\n  %%pa: ptr = ptradd %%d, %%x\n  %%pb: ptr = ptradd %%o, %%k280\n"
+                 "  %%r: i64, $c = call @f(%%d, %%pa, %%pb, %%n, %%k, %%x, $b)\n"
+                 "  %%h: i64, $e = loop (%%i: i64 = %%z, %%a: i64 = %%r, $l = $c) {\n    %%q: i1 = icmp.uge %%i, %%len\n    if %%q {\n      exit 1, %%a, $l\n    } else {\n      yield\n    }\n"
+                 "    %%at: ptr = ptradd %%o, %%i\n    %%v8: i8, $m = load %%at, $l align=1\n    %%v: i64 = zext %%v8\n    %%a1: i64 = mul %%a, %%k31\n    %%a2: i64 = add %%a1, %%v\n"
+                 "    %%j: i64 = add %%i, %%one\n    next %%j, %%a2, $m\n  }\n  return %%h, $e\n}\n",
+                 own ? "func @memcpy(%p: ptr, %q: ptr, %n: i64, $s) -> (ptr, st) {\n  return %p, $s\n}\n" : "", t[k].begin ? "%n" : "%k", t[k].body, at[own ? 5 : far]);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: lanes: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"lanes", false, g_pass_lanes, G_PASS_EVERY}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        const uint32_t copies = op_in(&m, "f", G_MEMCPY), loops = op_in(&m, "f", G_LOOP);
+        const char way = copies ? 'C' : loops == 2 ? 'L' : '-', want_way = own && t[k].way == 'C' ? 'L' : t[k].way;
+        if (way != want_way) fprintf(stderr, "pass_test: lanes: %s: %c, want %c\n", t[k].what, way, want_way);
+        CHECK(way == want_way && copies < 2);
+        for (uint64_t n = 0; n < 24; n++) {
+            const uint64_t rounds = n < 20 ? n : n * 2 - 7, want = ending(&orig, "t", rounds, 0xA5C3), got = ending(&m, "t", rounds, 0xA5C3);
+            if (got != want) fprintf(stderr, "pass_test: lanes: %s: %s from d: %llu rounds: %llx, want %llx\n", t[k].what, at[own ? 5 : far], (unsigned long long)rounds, (unsigned long long)got, (unsigned long long)want);
+            CHECK(got == want && want != ~0ull);
+        }
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+#undef TOP
+#undef READ
+#undef WRITE
+#undef GO
+}
+
+/* The pass "aegraph" on operations that tell of their overflow: how many are left. */
+static void test_overflow(void) {
+#define ASK(o) "%q" o ": i64 = zext %" o "\n"
+    static const struct { const char *what, *body; unsigned left; } t[] = {
+        {"asked for by nobody", "%a: i64, %o: i1 = addo.u %x, %y\n%b: i64, %p: i1 = mulo.s %a, %x\n%c: i64, %g: i1 = subo.u %b, %y\n%d: i64, %h: i1 = addo.s %c, %x\n%e: i64, %i: i1 = subo.s %d, %a\n%r: i64, %j: i1 = mulo.u %e, %b\n", 0},
+        {"asked for by a check", "%a: i64, %o: i1 = addo.u %x, %y\n$1 = trapif %o, $s code=1\n%r: i64 = add %a, %x\n", 1},
+        {"made twice", "%a: i64, %o: i1 = addo.u %x, %y\n%b: i64, %p: i1 = addo.u %x, %y\n" ASK("o") ASK("p") "%c: i64 = add %a, %b\n%d: i64 = xor %c, %qo\n%r: i64 = add %d, %qp\n", 1},
+        {"made twice, the sum of one and the overflow of the other", "%a: i64, %o: i1 = mulo.u %x, %y\n%b: i64, %p: i1 = mulo.u %x, %y\n" ASK("p") "%r: i64 = xor %a, %qp\n", 1},
+        {"a sum the other way round", "%a: i64, %o: i1 = addo.s %x, %y\n%b: i64, %p: i1 = addo.s %y, %x\n" ASK("o") ASK("p") "%c: i64 = add %a, %b\n%d: i64 = xor %c, %qo\n%r: i64 = add %d, %qp\n", 1},
+        {"a product the other way round", "%a: i64, %o: i1 = mulo.u %x, %y\n%b: i64, %p: i1 = mulo.u %y, %x\n" ASK("o") ASK("p") "%c: i64 = add %a, %b\n%d: i64 = xor %c, %qo\n%r: i64 = add %d, %qp\n", 1},
+        {"a difference the other way round", "%a: i64, %o: i1 = subo.u %x, %y\n%b: i64, %p: i1 = subo.u %y, %x\n" ASK("o") ASK("p") "%c: i64 = mul %a, %qp\n%d: i64 = xor %c, %qo\n%r: i64 = add %d, %b\n", 2},
+        {"with a sign and without", "%a: i64, %o: i1 = addo.s %x, %y\n%b: i64, %p: i1 = addo.u %x, %y\n" ASK("o") ASK("p") "%c: i64 = shl %qo, %one\n%d: i64 = xor %c, %a\n%r: i64 = add %d, %qp\n", 2},
+        {"further in", "%a: i64, %o: i1 = subo.u %x, %y\n" ASK("o") "%w: i64 = if %c0 {\n%b: i64, %p: i1 = subo.u %x, %y\n" ASK("p") "%c: i64 = add %b, %qp\nyield %c\n} else {\nyield %three\n}\n%r: i64 = xor %w, %qo\n", 1},
+        {"in a loop, made before it", "%a: i64, %o: i1 = subo.u %x, %y\n" ASK("o") "%w: i64 = loop (%i: i64 = %zero, %g: i64 = %a) {\n%b: i64, %p: i1 = subo.u %x, %y\n" ASK("p") "%c: i64 = add %g, %qp\n%n: i64 = add %i, %one\n%d: i1 = icmp.uge %n, %three\nif %d {\nexit 1, %c\n} else {\nyield\n}\nnext %n, %c\n}\n%r: i64 = xor %w, %qo\n", 1},
+        {"on one way only", "%w: i64 = if %c0 {\n%b: i64, %p: i1 = subo.u %x, %y\n" ASK("p") "%c: i64 = add %b, %qp\nyield %c\n} else {\nyield %three\n}\n%a: i64, %o: i1 = subo.u %x, %y\n" ASK("o") "%d: i64 = add %a, %qo\n%r: i64 = xor %w, %d\n", 2},
+        {"on both ways of an if", "%w: i64 = if %c0 {\n%b: i64, %p: i1 = subo.u %x, %y\n" ASK("p") "%c: i64 = add %b, %qp\nyield %c\n} else {\n%a: i64, %o: i1 = subo.u %x, %y\n" ASK("o") "%d: i64 = xor %a, %qo\nyield %d\n}\n%r: i64 = add %w, %one\n", 2},
+    };
+#undef ASK
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[4096];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\ntrap 1 \"one\" exit=9\nfunc @f(%%x: i64, %%y: i64, $s) -> (i64, st) {\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%three: i64 = const 3\n"
+                 "%%c0: i1 = icmp.ult %%x, %%three\n%sreturn %%r, %s\n}\n", t[k].body, strstr(t[k].body, "$1") ? "$1" : "$s");
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: overflow: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"aegraph", false, g_pass_aegraph, G_PASS_EVERY}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        unsigned left = 0;
+        for (size_t o = 0; o < 6; o++) left += count_op(&m, (const g_op[]){G_ADDO_S, G_ADDO_U, G_SUBO_S, G_SUBO_U, G_MULO_S, G_MULO_U}[o]);
+        if (left != t[k].left) fprintf(stderr, "pass_test: overflow: %s: %u left, want %u\n", t[k].what, left, t[k].left);
+        CHECK(left == t[k].left);
+        static const uint64_t in[] = {0, 1, 2, 3, 5, 1ull << 32, (1ull << 63) - 1, 1ull << 63, ~0ull - 1, ~0ull};
+        for (size_t i = 0; i < 100; i++) CHECK(ending(&orig, "f", in[i / 10], in[i % 10]) == ending(&m, "f", in[i / 10], in[i % 10]));
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
+/* The passes "count" and "strength" on a loop from %x down to 0 or up to %y: `made`: whether the pass changes it. */
+static void test_loops(void) {
+    static const struct { const char *what, *body; bool count, strength; } t[] = {
+#define LOOP(in) "%r: i64, $r = loop (%i: i64 = %zero, %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.uge %i, %x\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n" in "%n: i64 = add %i, %one\nnext %n, %b, $l\n}\n"
+#define COUNT(cmp, sum, given, other) LOOP("%b: i64 = block {\n%c: i1 = icmp." cmp "\nif %c {\n%u: i64 = " sum "\nexit 1, " given "\n} else {\nyield\n}\nyield " other "\n}\n")
+        {"counts what is equal", COUNT("eq %i, %three", "add %a, %one", "%u", "%a"), true, false},
+        {"counts what differs", COUNT("ne %i, %y", "add %a, %one", "%u", "%a"), true, false},
+        {"counts down what is below", COUNT("ult %i, %y", "sub %a, %one", "%u", "%a"), true, false},
+        {"counts what is above", COUNT("ugt %i, %three", "add %a, %one", "%u", "%a"), true, false},
+        {"a comparison with a sign", COUNT("slt %i, %y", "add %a, %one", "%u", "%a"), false, false},
+        {"adds three", COUNT("eq %i, %three", "add %a, %three", "%u", "%a"), false, false},
+        {"adds to another value", COUNT("eq %i, %three", "add %i, %one", "%u", "%a"), false, false},
+        {"gives another value", COUNT("eq %i, %three", "add %a, %one", "%i", "%a"), false, false},
+        {"gives the counted value otherwise", COUNT("eq %i, %three", "add %a, %one", "%a", "%i"), false, false},
+        {"two values, one counted", "%r: i64, $r = loop (%i: i64 = %zero, %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.uge %i, %x\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n%b: i64, %e: i64 = block {\n%c: i1 = icmp.eq %i, %three\nif %c {\n%u: i64 = add %a, %one\nexit 1, %u, %i\n} else {\nyield\n}\nyield %a, %i\n}\n%n: i64 = add %e, %one\nnext %n, %b, $l\n}\n", true, false},
+        {"two values, both changed", "%r: i64, $r = loop (%i: i64 = %zero, %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.uge %i, %x\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n%b: i64, %e: i64 = block {\n%c: i1 = icmp.eq %i, %three\nif %c {\n%u: i64 = add %a, %one\nexit 1, %u, %five\n} else {\nyield\n}\nyield %a, %i\n}\n%n: i64 = add %e, %one\nnext %n, %b, $l\n}\n", false, false},
+        {"the counted value twice", "%r: i64, $r = loop (%i: i64 = %zero, %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.uge %i, %x\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n%b: i64, %e: i64 = block {\n%c: i1 = icmp.eq %i, %three\nif %c {\n%u: i64 = add %a, %one\nexit 1, %u, %u\n} else {\nyield\n}\nyield %a, %a\n}\n%n: i64 = add %i, %one\n%w: i64 = mul %b, %three\n%v: i64 = xor %w, %e\nnext %n, %v, $l\n}\n", false, false},
+        {"one of two values made before", LOOP("%u: i64 = add %a, %three\n%b: i64 = block {\n%c: i1 = icmp.ult %i, %y\nif %c {\nexit 1, %u\n} else {\nyield\n}\nyield %a\n}\n"), true, false},
+        {"one of two values, by a comparison with a sign", LOOP("%u: i64 = add %a, %three\n%b: i64 = block {\n%c: i1 = icmp.sge %i, %y\nif %c {\nexit 1, %i\n} else {\nyield\n}\nyield %u\n}\n"), true, false},
+        {"one of two values, by no comparison", LOOP("%h: i64 = and %i, %one\n%c: i1 = trunc %h\n%b: i64 = block {\nif %c {\nexit 1, %i\n} else {\nyield\n}\nyield %a\n}\n"), false, false},
+        {"one of two bits", LOOP("%c: i1 = icmp.ult %i, %y\n%h: i1 = icmp.eq %a, %y\n%w: i1 = block {\nif %c {\nexit 1, %h\n} else {\nyield\n}\nyield %c0\n}\n%b: i64 = zext %w\n"), false, false},
+        {"one of two values, two regions out", LOOP("%c: i1 = icmp.ult %i, %three\n%b: i64 = block {\nblock {\nif %c {\nexit 2, %a\n} else {\nyield\n}\nexit 1, %y\n}\nyield %five\n}\n"), true, false},
+        {"two values given to two regions", LOOP("%c: i1 = icmp.ult %i, %three\n%b: i64 = block {\n%v: i64 = block {\nif %c {\nexit 2, %a\n} else {\nyield\n}\nyield %y\n}\n%w: i64 = add %v, %three\nyield %w\n}\n"), false, false},
+        {"one of two values and another besides", LOOP("%c: i1 = icmp.ult %i, %three\n%v: i64, %w: i64 = block {\nif %c {\nexit 1, %a, %i\n} else {\nyield\n}\nyield %y, %three\n}\n%b: i64 = xor %v, %w\n"), false, false},
+        {"no loop", "%r: i64 = block {\nif %c0 {\n%u: i64 = add %x, %one\nexit 1, %u\n} else {\nyield\n}\nyield %x\n}\n%k: i64 = add %r, %one\n%r2: i64, $r = block {\nyield %k, $s\n}\n", false, false},
+        {"a product with the counter", LOOP("%m: i64 = mul %y, %i\n%b: i64 = xor %a, %m\n"), false, true},
+        {"the counter first", LOOP("%m: i64 = mul %i, %y\n%b: i64 = add %a, %m\n"), false, true},
+        {"a product with the counter twice", LOOP("%m: i64 = mul %y, %i\n%q: i64 = mul %i, %y\n%u: i64 = add %q, %m\n%b: i64 = xor %a, %u\n"), false, true},
+        {"three products: two carried", LOOP("%m: i64 = mul %y, %i\n%q: i64 = mul %x, %i\n%w: i64 = mul %j, %i\n%u: i64 = add %q, %m\n%v: i64 = xor %u, %w\n%b: i64 = add %a, %v\n"), false, true},
+        {"a product with a constant", LOOP("%m: i64 = mul %three, %i\n%b: i64 = xor %a, %m\n"), false, false},
+        {"a product with what the loop changes", LOOP("%m: i64 = mul %a, %i\n%b: i64 = add %y, %m\n"), false, false},
+        {"a product of the counter with itself", LOOP("%m: i64 = mul %i, %i\n%b: i64 = add %a, %m\n"), false, false},
+        {"a product further in", LOOP("%b: i64 = if %c0 {\n%m: i64 = mul %y, %i\n%u: i64 = add %a, %m\nyield %u\n} else {\nyield %a\n}\n"), false, true},
+        {"steps of three down", "%r: i64, $r = loop (%i: i64 = %x, %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.ule %i, %three\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n%m: i64 = mul %y, %i\n%b: i64 = xor %a, %m\n%n: i64 = sub %i, %three\nnext %n, %b, $l\n}\n", false, true},
+        {"a counter that doubles", "%r: i64, $r = loop (%i: i64 = %one, %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.uge %i, %x\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n%m: i64 = mul %y, %i\n%b: i64 = xor %a, %m\n%n: i64 = add %i, %i\nnext %n, %b, $l\n}\n", false, false},
+        {"a loop around another", "%r: i64, $r = loop (%i: i64 = %zero, %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.uge %i, %x\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n%m: i64 = mul %y, %i\n%b: i64, $k = loop (%g: i64 = %zero, $q = $l) {\n%w: i1 = icmp.uge %g, %three\nif %w {\nexit 1, %m, $q\n} else {\nyield\n}\n%f: i64 = add %g, %one\nnext %f, $q\n}\n%n: i64 = add %i, %one\nnext %n, %b, $k\n}\n", false, false},
+#undef COUNT
+#undef LOOP
+    };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[4096];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\nfunc @f(%%x: i64, %%y: i64, $s) -> (i64, st) {\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%three: i64 = const 3\n%%five: i64 = const 5\n"
+                 "%%c0: i1 = icmp.ult %%x, %%y\n%%j: i64 = add %%x, %%y\n%sreturn %%r, $r\n}\n", t[k].body);
+        const g_pass pass[2] = {{"count", false, g_pass_count, G_PASS_SETTLED}, {"strength", false, g_pass_strength, G_PASS_SETTLED}};
+        for (unsigned w = 0; w < 2; w++) {
+            const bool want = w ? t[k].strength : t[k].count;
+            g_mod orig, m;
+            const bool ok = load_text(&orig, text) && load_text(&m, text);
+            CHECK(ok);
+            if (!ok) { fprintf(stderr, "pass_test: loops: %s\n", t[k].what); break; }
+            g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+            g_pass_stats st;
+            CHECK(g_pass_run_list(&m, &pass[w], 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+            if ((st.changed_runs > 0) != want) fprintf(stderr, "pass_test: %s: %s: %s\n", pass[w].name, t[k].what, want ? "left" : "changed");
+            CHECK((st.changed_runs > 0) == want);
+            for (uint64_t x = 0; x < 12; x++)
+                for (uint64_t y = 0; y < 12; y++) {
+                    const uint64_t v = y < 11 ? y : ~0ull - 1, a = run1(&orig, "f", x, v);
+                    CHECK(run1(&m, "f", x, v) == a);
+                }
+            g_mod_free(&orig);
+            g_mod_free(&m);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     test_pipeline_basics();
     test_shapes_and_invariance();
@@ -1432,9 +1989,18 @@ int main(int argc, char **argv) {
     test_merge();
     test_loads();
     test_fill();
+    test_lanes();
     test_inline_once();
+    test_inline_self();
     test_late();
+    test_loops();
+    test_overflow();
     test_checks();
+    test_order();
+    test_ring_apart();
+    test_after();
+    test_sets();
+    test_sets_all();
     test_fact_ranges();
     test_div_const();
     test_fuzz_and_golden(argc > 1 ? argv[1] : nullptr);

@@ -49,7 +49,7 @@ static const char *const g_run_why_texts[G_RUN_WHY_COUNT] = {G_RUN_WHYS(G_RUN_WH
 
 const char *g_run_why_text(g_run_why w) { return (unsigned)w < G_RUN_WHY_COUNT ? g_run_why_texts[w] : "?"; }
 
-void g_trap_text(const g_mod *m, uint32_t trap, uint32_t node, g_sink *s) {
+void g_trap_why(const g_mod *m, uint32_t trap, uint32_t node, g_sink *s) {
     bool has_node = node != G_NONE && node < m->nodes.len;
     if (trap != G_NONE) {
         const g_trapinfo *ti = g_mod_trapinfo(m, (g_trap){trap});
@@ -62,8 +62,11 @@ void g_trap_text(const g_mod *m, uint32_t trap, uint32_t node, g_sink *s) {
         if (has_node) g_put(s, g_op_name((g_op)g_mod_node(m, (g_node){node})->op));
         g_put(s, "' trapped (no trap code)");
     }
-    if (!has_node) return;
-    g_put_loc(m, g_mod_node(m, (g_node){node})->loc, s);
+}
+
+void g_trap_text(const g_mod *m, uint32_t trap, uint32_t node, g_sink *s) {
+    g_trap_why(m, trap, node, s);
+    if (node != G_NONE && node < m->nodes.len) g_put_loc(m, g_mod_node(m, (g_node){node})->loc, s);
 }
 
 typedef struct {

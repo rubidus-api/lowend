@@ -100,6 +100,14 @@ n=$((n + 1))
 n=$((n + 1))
 "$tool" asm -O0 tests/golden/traps.gir -o "$tmp/t.s" && cmp -s "$tmp/t.s" tests/golden/traps.s ||
     { printf 'cli_test: FAIL asm -O0 -o of tests/golden/traps.gir is not tests/golden/traps.s\n'; fail=1; }
+# --no-places: the same as for a text without places, in what opt writes and in the assembly; no name is left
+sed 's/ !\([0-9]*\):\([0-9]*\)\( @[a-z]*\)\{0,1\}$//; /^file /d' tests/golden/traps.gir >"$tmp/bare.gir"
+for c in "opt" "opt -O0" "asm" "asm -O0" "asm --target aarch64" "asm --target x86-64-windows"; do
+    n=$((n + 1))
+    "$tool" $c --no-places tests/golden/traps.gir >"$tmp/np" 2>"$tmp/err" && "$tool" $c "$tmp/bare.gir" >"$tmp/bare" && cmp -s "$tmp/np" "$tmp/bare" &&
+        ! grep -q 't\.low\|\.loc\|!0:' "$tmp/np" && ! "$tool" $c tests/golden/traps.gir | cmp -s - "$tmp/np" ||
+        { printf 'cli_test: FAIL %s --no-places is not %s of the text without places\n' "$c" "$c"; cat "$tmp/err"; fail=1; }
+done
 expect "asm of a module with a function not compiled" 1 "" "unlowered.gir: @over: not compiled: a byval parameter aligned to more than 16 bytes" -- asm tests/golden/unlowered.gir
 n=$((n + 1)) # without a level, asm optimises
 "$tool" asm tests/golden/asm.gir >"$tmp/a.s" 2>"$tmp/err" && "$tool" asm -O1 tests/golden/asm.gir >"$tmp/a1.s" &&
@@ -129,19 +137,19 @@ expect "asm refuses an unknown --no-pass" 2 "" "unknown pass 'nosuch'" -- asm --
 "$tool" asm -O0 tests/golden/asm.gir >"$tmp/a0.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/a0.s" tests/golden/asm.s || { printf 'cli_test: FAIL asm -O0 differs from tests/golden/asm.s\n'; fail=1; }
-"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass late --no-pass checks --no-pass divc --no-pass inline --no-pass isel --no-pass layout --no-pass unused tests/golden/asm.gir >"$tmp/a1.s" 2>"$tmp/err"
+"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline --no-pass isel --no-pass layout --no-pass unused tests/golden/asm.gir >"$tmp/a1.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/a1.s" tests/golden/asm.s || { printf 'cli_test: FAIL asm -O1 with every pass off differs from tests/golden/asm.s\n'; fail=1; }
-"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass late --no-pass checks --no-pass divc --no-pass inline --no-pass layout tests/golden/isel.gir >"$tmp/isel.s" 2>"$tmp/err"
+"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline --no-pass layout tests/golden/isel.gir >"$tmp/isel.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/isel.s" tests/golden/isel.s || { printf 'cli_test: FAIL instruction selection differs from tests/golden/isel.s\n'; diff -u tests/golden/isel.s "$tmp/isel.s" | head -n 30; fail=1; }
-"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass late --no-pass checks --no-pass divc --no-pass inline tests/golden/layout.gir >"$tmp/layout.s" 2>"$tmp/err"
+"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline tests/golden/layout.gir >"$tmp/layout.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/layout.s" tests/golden/layout.s || { printf 'cli_test: FAIL block layout differs from tests/golden/layout.s\n'; diff -u tests/golden/layout.s "$tmp/layout.s" | head -n 30; fail=1; }
-"$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass late --no-pass checks --no-pass facts tests/golden/inline.gir >"$tmp/inline.gir" 2>"$tmp/err"
+"$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass facts tests/golden/inline.gir >"$tmp/inline.gir" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/inline.gir" tests/golden/inline.out.gir || { printf 'cli_test: FAIL inlining differs from tests/golden/inline.out.gir\n'; diff -u tests/golden/inline.out.gir "$tmp/inline.gir" | head -n 30; fail=1; }
-"$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass checks --no-pass divc --no-pass inline tests/golden/short.gir >"$tmp/short.gir" 2>"$tmp/err"
+"$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline tests/golden/short.gir >"$tmp/short.gir" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/short.gir" tests/golden/short.out.gir || { printf 'cli_test: FAIL joining ifs differs from tests/golden/short.out.gir\n'; diff -u tests/golden/short.out.gir "$tmp/short.gir" | head -n 30; fail=1; }
 funcs() { "$tool" asm "$@" 2>"$tmp/err" | grep -oE '^[a-z]+:' | tr -d '\n'; }
@@ -176,7 +184,7 @@ drops() { # <label> <want> <arg...>
 said='drop: @f trapif code=2: the same condition has passed the trapif'
 drops "opt --drops" "$said" opt --drops "$tmp/drops" "$tmp/twice.gir"
 drops "asm -O1 --drops" "$said" asm -O1 --drops "$tmp/drops" "$tmp/twice.gir"
-drops "opt --drops without the pass" "" opt --no-pass checks --drops "$tmp/drops" "$tmp/twice.gir"
+drops "opt --drops without the pass" "" opt --no-pass checks --no-pass order --no-pass sets --no-pass apart --drops "$tmp/drops" "$tmp/twice.gir"
 cat >"$tmp/fact.gir" <<'EOF'
 gir 1 ptrbits=64
 trap 1 "one" exit=1
@@ -228,6 +236,76 @@ awk 'BEGIN { print "gir 1 ptrbits=64\n\nfunc @f(%a: i64, %b: i64, $s) -> (i64, s
     print "  return %v80, $s\n}" }' >"$tmp/twice.gir"
 (ulimit -t 10; exec "$tool" opt "$tmp/twice.gir") >"$tmp/twice.out" 2>"$tmp/err" && [ "$(grep -c ' = mul ' "$tmp/twice.out")" = 80 ] ||
     { printf 'cli_test: FAIL opt of values used twice each: too long, or not all there\n'; fail=1; }
+
+# twenty values that are mixed round and round, more than there are registers: what a register still has is
+# not read back from the stack, over the end of a block too, and a value is put away only when it is read
+awk 'BEGIN { print "gir 1 ptrbits=64\n\nfunc @f(%a: i64, %b: i64, %q: i1, $s) -> (i64, st) export {\n  %v0: i64 = add %a, %b"
+    for (i = 1; i < 20; i++) printf "  %%v%d: i64 = mul %%v%d, %%b\n", i, i - 1
+    n = 20
+    for (i = 0; i < 20; i++) c[i] = "%v" i
+    for (r = 0; r < 60; r++) {
+        i = r % 20; j = (r * 7 + 3) % 20
+        printf "  %%v%d: i64 = add %s, %s\n  %%v%d: i64 = xor %s, %%v%d\n", n, c[i], c[j], n + 1, c[(r + 5) % 20], n
+        c[i] = "%v" n; c[(r + 5) % 20] = "%v" (n + 1); n += 2
+        if (r % 9 == 4) { printf "  %%v%d: i64 = if %%q {\n    %%w%d: i64 = mul %%v%d, %%b\n    yield %%w%d\n  } else {\n    yield %%v%d\n  }\n", n, n, n - 1, n, n - 2; c[i] = "%v" n; n++ }
+    }
+    p = c[0]
+    for (i = 1; i < 20; i++) { printf "  %%z%d: i64 = xor %s, %s\n", i, p, c[i]; p = "%z" i }
+    print "  return " p ", $s\n}" }' >"$tmp/many.gir"
+"$tool" asm "$tmp/many.gir" >"$tmp/many.s" 2>"$tmp/err"
+n=$((n + 1))
+awk '/^\tmov[a-z]* %[a-z0-9]*, -[0-9]*\(%rbp\)$/ { puts++; put[$3]; last = $3; next }
+    /^\t/ && match($0, /-[0-9]+\(%rbp\)/) { gets++; at = substr($0, RSTART, RLENGTH); got[at]; if (at == last) twice++ }
+    { last = "" }
+    END { for (at in put) if (!(at in got)) unread++
+          printf "%d put away, %d read, %d of them at once, %d never read\n", puts, gets, twice, unread
+          exit !(puts > 20 && gets < 100 && twice < 6 && !unread) }' "$tmp/many.s" >"$tmp/many.txt" ||
+    { printf 'cli_test: FAIL twenty values in fewer registers: %s\n' "$(cat "$tmp/many.txt")"; fail=1; }
+
+# An address is folded into what an arm reads and writes, the scale too; not into a loop, where it would hold two registers.
+cat >"$tmp/near.gir" <<'EOF'
+gir 1 ptrbits=64
+func @near(%p: ptr, %q: ptr, %i: i64, $s) -> (i64, st) export {
+  %three: i64 = const 3
+  %ten: i64 = const 10
+  %o: i64 = shl %i, %three
+  %a: ptr = ptradd %p, %o
+  %b: ptr = ptradd %q, %o
+  %v: i64, $1 = load %a, $s align=8
+  %c: i1 = icmp.ult %v, %ten
+  $2 = if %c {
+    $3 = store %b, %i, $1 align=8
+    $4 = store %a, %ten, $3 align=8
+    yield $4
+  } else {
+    yield $1
+  }
+  return %v, $2
+}
+func @far(%p: ptr, %i: i64, %n: i64, $s) -> (i64, st) export {
+  %three: i64 = const 3
+  %one: i64 = const 1
+  %zero: i64 = const 0
+  %o: i64 = shl %i, %three
+  %a: ptr = ptradd %p, %o
+  %r: i64, $1 = loop (%k: i64 = %zero, $l = $s) {
+    %v: i64, $2 = load %a, $l align=8 volatile
+    %j: i64 = add %k, %one
+    %c: i1 = icmp.uge %j, %n
+    if %c {
+      exit 1, %v, $2
+    } else {
+      yield
+    }
+    next %j, $2
+  }
+  return %r, $1
+}
+EOF
+"$tool" asm -O1 "$tmp/near.gir" >"$tmp/near.s" 2>"$tmp/err"
+n=$((n + 1))
+[ "$(sed '/^far:/,$d' "$tmp/near.s" | grep -c ',8)')" = 3 ] && [ "$(sed '1,/^far:/d' "$tmp/near.s" | grep -c 'movq (%r[a-z0-9]*), ')" = 1 ] ||
+    { printf 'cli_test: FAIL an address where it is used\n'; cat "$tmp/err" "$tmp/near.s"; fail=1; }
 
 if [ "$fail" = 0 ]; then
     printf 'cli_test: ok (%d uses)\n' "$n"

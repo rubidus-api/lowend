@@ -106,4 +106,50 @@ spin:
 	.cfi_endproc
 	.size spin, .-spin
 
+	.text
+	.p2align 4, 0xcc
+	.globl early
+	.type early,@function
+early:
+	.cfi_startproc
+.L3_0:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
+	movq %rsp, %rbp
+	.cfi_def_cfa_register %rbp
+	cmpq $7, %rsi
+	jb .L3_1
+.L3_3:
+	movq (%rdi), %rax
+	cmpq $7, %rax
+	je .L3_4
+.L3_5:
+	addq %rsi, %rax
+	jmp .L3_6
+.L3_1:
+	movq $0, %rax
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+.L3_4:
+	imulq %rsi, %rax
+.L3_6:
+	cmpq %rsi, %rax
+	jbe .L3_9
+.L3_7:
+	movq %rax, (%rdi)
+.L3_9:
+	.cfi_remember_state
+	movq %rbp, %rsp
+	popq %rbp
+	.cfi_def_cfa %rsp, 8
+	ret
+	.cfi_restore_state
+	.cfi_endproc
+	.size early, .-early
+
 	.section .note.GNU-stack,"",@progbits

@@ -20,10 +20,10 @@ typedef struct {
     uint32_t head; /* loops: the block of the body's first node; M_NONE otherwise */
 } l_ctl;
 
-/* A trap record made, and the cold block that traps with it in the function being lowered. */
+/* A trap record made (or a reason or a name, which stand in the same table), and the cold block that traps with it in the function being lowered. */
 typedef struct {
     uint32_t sym;  /* its M-IR data symbol */
-    uint32_t hash; /* of its bytes */
+    uint32_t hash; /* of its bytes and distances */
     uint32_t func; /* the function (its symbol) that cold belongs to */
     uint32_t cold;
 } trap_rec;
@@ -45,6 +45,7 @@ typedef enum {
     LZ_MUL,   /* a product its one use adds or subtracts */
     LZ_SHL,   /* a shift by a constant its one use adds or subtracts */
     LZ_TST,   /* an and whose one use compares it with 0 */
+    LZ_BIT,   /* a comparison's bit widened, whose one use adds or subtracts it: the carry */
     LZ_LANES, /* the i128 constant under lanes, or lanes only a shuffle reads as its order */
 } lazy_kind;
 
@@ -92,6 +93,7 @@ struct l_lowering {
     bool (*mark_lazy)(l_ctx *x, uint32_t body); /* with isel: which values wait for their uses */
     uint32_t (*force)(l_ctx *x, uint32_t v);    /* the register of a lazy value, made here */
     bool (*func)(l_ctx *x, uint32_t s);         /* makes x->f, takes the arguments, l_region */
+    g_err (*finish)(m_mod *m, m_func *f);       /* with isel: looks over the whole function; may be nullptr */
     bool (*plain)(l_ctx *x, uint32_t n, const g_nodeinfo *ni); /* a node without regions */
     unsigned (*cond)(l_ctx *x, uint32_t c, uint32_t node, uint32_t *fl); /* i1 value c as flags; its code */
     void (*is_case)(l_ctx *x, g_ty t, uint32_t s, uint32_t sh, const g_const *c, uint32_t fl); /* s == c, into fl */

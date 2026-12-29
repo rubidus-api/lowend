@@ -134,9 +134,24 @@ static void arguments(void) {
         o.size = offsetof(lowend_options, target); /* a program built before target was there: not looked at */
         CHECK(calls_of[k](ok, strlen(ok), &o, &r) == LOWEND_OK);
         lowend_result_free(&r);
+        o = level(1);
+        o.no_places = 2;
+        CHECK(calls_of[k](ok, strlen(ok), &o, &r) == LOWEND_BAD_ARGUMENT && says(&r, "no_places"));
+        lowend_result_free(&r);
+        o.size = offsetof(lowend_options, no_places); /* and one from before no_places */
+        CHECK(calls_of[k](ok, strlen(ok), &o, &r) == LOWEND_OK);
+        lowend_result_free(&r);
         o.size = offsetof(lowend_options, target) + 1;
         CHECK(calls_of[k](ok, strlen(ok), &o, &r) == LOWEND_BAD_ARGUMENT && says(&r, "size"));
         lowend_result_free(&r);
+
+        static const char placed[] = "gir 1 ptrbits=64\ntrap 1 \"m\" exit=1\nfile 0 \"f.low\"\n\nfunc @g($0) -> (st) {\n  trap $0 code=1 !0:7\n}\n";
+        for (int np = 0; k > 0 && np < 2; np++) {
+            o = level(1);
+            o.no_places = np;
+            CHECK(calls_of[k](placed, sizeof placed - 1, &o, &r) == LOWEND_OK && r.text && (strstr(r.text, k == 1 ? "f.low" : ".loc") == NULL) == np);
+            lowend_result_free(&r);
+        }
 
         struct { lowend_options o; long more; } later; /* the options of a later version */
         memset(&later, 0, sizeof later);

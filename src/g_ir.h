@@ -209,6 +209,7 @@ typedef struct {
     X(PASSED, "the same condition has passed the trapif")                                      \
     X(ELSE,   "its condition is 0 where the if goes on")                                       \
     X(FACT,   "its condition is 0 by what is proved of its operands")                          \
+    X(ORDER,  "its condition is 0 by the order of the values on every way to it")              \
     X(DEAD,   "no input reaches it: the if above it is decided")
 
 #define G_ENUM_DROP_(id, s) G_DROP_##id,
@@ -332,6 +333,8 @@ static inline bool g_classes_disjoint(const g_classmap *map, uint8_t a, uint8_t 
 [[nodiscard]] g_err g_mod_loc(g_mod *m, const char *file, size_t len, uint32_t line, uint32_t *out);
 [[nodiscard]] g_err g_mod_loc_in(g_mod *m, const char *file, size_t len, uint32_t line, uint32_t fn, uint32_t *out);
 [[nodiscard]] g_err g_mod_fname(g_mod *m, const char *name, size_t len, uint32_t *out);
+/* Takes every place out of the module, as if its text had none. */
+void g_mod_no_places(g_mod *m);
 /* The function place loc stands in, or nullptr. */
 const g_name *g_mod_loc_fn(const g_mod *m, uint32_t loc);
 /* " at FILE:LINE", and " in FUNCTION" when the place has one; nothing for G_NONE. */

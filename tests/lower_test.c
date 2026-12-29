@@ -1643,6 +1643,37 @@ static uint32_t ncold(const m_func *f) {
 
 static char *read_file(const char *path, size_t *n);
 
+static uint32_t get32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
+
+/* What the distance at byte at of ms leads to; null when there is none. */
+static const m_sym *far_sym(const m_mod *m, const m_sym *ms, uint32_t at) {
+    for (uint32_t d = 0; d < ms->ndist; d++)
+        if (ms->dist[d].at == at) return g_vec_at(&m->syms, ms->dist[d].to);
+    return nullptr;
+}
+
+/* Reads trap record rec as a trap routine does: its code and exit value, and its text to s; false
+ * when it is not made as l_common.h says. */
+static bool read_record(const m_mod *m, uint32_t rec, uint32_t *code, int32_t *exit, g_sink *s) {
+    const m_sym *ms = g_vec_at(&m->syms, rec), *why, *file, *fn;
+    if (!ms->local || ms->nbytes != 16 || ms->align != 4) return false;
+    why = far_sym(m, ms, 0), file = far_sym(m, ms, 4), fn = far_sym(m, ms, 12);
+    if (!why || ms->ndist != 1u + (file != nullptr) + (fn != nullptr) || (fn && !file)) return false;
+    if (why->nbytes < 12 || why->nbytes != 12 + get32(why->bytes + 8) || why->align != 4 || why->ndist) return false;
+    *code = get32(why->bytes), *exit = (int32_t)get32(why->bytes + 4);
+    g_putn(s, (const char *)why->bytes + 12, why->nbytes - 12);
+    const m_sym *names[2] = {file, fn};
+    for (unsigned k = 0; k < 2; k++) {
+        const m_sym *n = names[k];
+        if (!n) continue;
+        if (n->nbytes < 4 || n->nbytes != 4 + get32(n->bytes) || n->align != 4 || n->ndist) return false;
+        g_put(s, k ? " in " : " at ");
+        g_putn(s, (const char *)n->bytes + 4, n->nbytes - 4);
+        if (k == 0) g_put(s, ":"), g_put_u64(s, get32(ms->bytes + 8));
+    }
+    return true;
+}
+
 /* The records the trap routine gets, held to the exit values and texts tests/golden/traps.expect
  * writes by hand (cli_test holds `lowend run` to the same lines), lowered and framed; and the
  * sharing: one record and one cold block for each distinct (trap, place), cold blocks kept
@@ -1668,8 +1699,13 @@ static void test_trap_records(void) {
     CHECK(lower_with(&g, &m, &a, &lo) == G_OK && lo.nrefused == 0 && lo.funcs[fs.i]);
     if (lo.funcs[fs.i]) {
         /* (7, t:10) twice, (7, t:11), (8, t:11), (7, u:10), (7, none), and div.s (two checks) and div.u at t:20 */
-        uint32_t nrec = 0;
-        for (uint32_t k = g.syms.len; k < m.syms.len; k++) nrec += ((const m_sym *)g_vec_at(&m.syms, k))->local;
+        uint32_t nrec = 0, nrest = 0;
+        for (uint32_t k = g.syms.len; k < m.syms.len; k++) {
+            const m_sym *ms = g_vec_at(&m.syms, k);
+            if (ms->local) ms->ndist ? nrec++ : nrest++;
+        }
+        /* four reasons; the names t.low, u.low, traps and inner, once each */
+        CHECK(nrest == 8);
         CHECK(nrec == 7 && ncold(lo.funcs[fs.i]) == 7);
         m_alloc_out ao;
         l_frame_out fo;
@@ -1695,12 +1731,12 @@ static void test_trap_records(void) {
                 (void)sim_ints(&g, &m, &lo, &a, lo.funcs[fs.i], in, 2, framed, &rax, &st, &rdi);
                 bool ok = st == M_SIM_TRAP && rdi.v < m.syms.len;
                 if (ok) {
-                    const m_sym *ms = g_vec_at(&m.syms, (uint32_t)rdi.v);
-                    size_t wl = strlen(want);
-                    const uint8_t *b = ms->bytes;
-                    int32_t ex = (int32_t)((uint32_t)b[4] | (uint32_t)b[5] << 8 | (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24);
-                    uint32_t len = (uint32_t)b[8] | (uint32_t)b[9] << 8 | (uint32_t)b[10] << 16 | (uint32_t)b[11] << 24;
-                    ok = ms->nbytes >= 12 && ex == want_exit && len == wl && ms->nbytes == 12 + wl && memcmp(b + 12, want, wl) == 0;
+                    g_memsink t;
+                    g_memsink_init(&t, &a);
+                    uint32_t code;
+                    int32_t ex;
+                    ok = read_record(&m, (uint32_t)rdi.v, &code, &ex, &t.sink) && ex == want_exit && t.len == strlen(want) &&
+                         memcmp(t.data, want, t.len) == 0;
                 }
                 CHECK(ok);
                 if (!ok) fprintf(stderr, "lower_test: @traps %s (%s): stop %d, rdi %llu: the record is not exit %d \"%s\"\n", line, framed ? "framed" : "lowered", (int)st, (unsigned long long)rdi.v, want_exit, want);
@@ -1715,7 +1751,7 @@ static void test_trap_records(void) {
     free(exp);
     /* a message with a zero byte: the record holds every byte, as `lowend run` writes them (cli_test) */
     static const char zt[] = "gir 1 ptrbits=64\ntrap 7 \"a\\x00b\" exit=9\nfile 0 \"z.low\"\n\nfunc @f($0) -> (st) {\n  trap $0 code=7 !0:4\n}\n";
-    static const char want[] = "\x07\0\0\0\x09\0\0\0\x1b\0\0\0trap 7: a\0b at z.low:4 in f";
+    static const char want[] = "trap 7: a\0b at z.low:4 in f";
     CHECK(g_parse_mod(&g, zt, sizeof zt - 1, nullptr) == G_OK);
     CHECK(m_mod_init(&m, t_x64_target()) == G_OK);
     g_arena_init(&a, 0);
@@ -1723,7 +1759,12 @@ static void test_trap_records(void) {
     bool found = false;
     for (uint32_t k = g.syms.len; k < m.syms.len; k++) {
         const m_sym *ms = g_vec_at(&m.syms, k);
-        if (ms->local) found = ms->nbytes == sizeof want - 1 && memcmp(ms->bytes, want, sizeof want - 1) == 0;
+        if (!ms->local || !ms->ndist) continue;
+        g_memsink t;
+        g_memsink_init(&t, &a);
+        uint32_t code = 0;
+        int32_t ex = 0;
+        found = read_record(&m, k, &code, &ex, &t.sink) && code == 7 && ex == 9 && t.len == sizeof want - 1 && memcmp(t.data, want, t.len) == 0;
     }
     CHECK(found);
     g_arena_free(&a);
@@ -1737,12 +1778,6 @@ static void test_trap_records(void) {
  * a division), its exit value and g_trap_text's text. */
 static bool record_agrees(const g_mod *g, const m_mod *m, uint64_t rec, const g_run_out *oa) {
     if (rec == NO_RECORD || rec >= m->syms.len) return false;
-    const m_sym *ms = g_vec_at(&m->syms, (uint32_t)rec);
-    if (ms->nbytes < 12) return false;
-    uint32_t head[3];
-    for (unsigned k = 0; k < 3; k++)
-        head[k] = (uint32_t)ms->bytes[4 * k] | (uint32_t)ms->bytes[4 * k + 1] << 8 | (uint32_t)ms->bytes[4 * k + 2] << 16 |
-                  (uint32_t)ms->bytes[4 * k + 3] << 24;
     uint32_t code = 0xffffffffu;
     int32_t exit = G_RUN_EXIT_NOCODE;
     if (oa->trap != G_NONE) {
@@ -1751,11 +1786,14 @@ static bool record_agrees(const g_mod *g, const m_mod *m, uint64_t rec, const g_
     }
     g_arena ta;
     g_arena_init(&ta, 0);
-    g_memsink t;
+    g_memsink t, r;
     g_memsink_init(&t, &ta);
+    g_memsink_init(&r, &ta);
+    uint32_t rcode;
+    int32_t rexit;
     g_trap_text(g, oa->trap, oa->node, &t.sink);
-    bool ok = head[0] == code && (int32_t)head[1] == exit && head[2] == t.len && ms->nbytes == 12 + t.len &&
-              memcmp(ms->bytes + 12, t.data, t.len) == 0;
+    bool ok = read_record(m, (uint32_t)rec, &rcode, &rexit, &r.sink) && rcode == code && rexit == exit && r.len == t.len &&
+              memcmp(r.data, t.data, t.len) == 0;
     g_arena_free(&ta);
     return ok;
 }
@@ -2816,6 +2854,14 @@ static void written_module(buf *b) {
         for (unsigned o = 0; o < sizeof ovfs / sizeof ovfs[0]; o++)
             put(b, "func @%s_%s(%%a: %s, %%b: %s) -> (%s, i1) {\n  %%r: %s, %%o: i1 = %s %%a, %%b\n  return %%r, %%o\n}\n",
                 fname(ovfs[o]), ty, ty, ty, ty, ty, ovfs[o]);
+        /* a constant on either side, as an instruction may hold it: with and against the sign of its width */
+        static const char *const ks[] = {"0", "1", "2", "-1", "-2", "127", "-128", "0xff", "0x7fff", "-32768", "0x7fffffff", "-2147483648", "0xffffffff", "0x80000000"};
+        static const unsigned kneed[] = {8, 8, 8, 8, 8, 8, 8, 8, 16, 16, 32, 32, 32, 32}, kbits[] = {1, 8, 16, 32, 64, 128};
+        for (unsigned o = 0; o < sizeof ovfs / sizeof ovfs[0]; o++)
+            for (unsigned k = 0; k < sizeof ks / sizeof ks[0]; k++)
+                for (unsigned left = 0; left < 2 && kneed[k] <= kbits[t]; left++)
+                    put(b, "func @%s_k%u_%u_%s(%%a: %s) -> (%s, i1) {\n  %%k: %s = const %s\n  %%r: %s, %%o: i1 = %s %s\n  return %%r, %%o\n}\n",
+                        fname(ovfs[o]), k, left, ty, ty, ty, ty, ks[k], ty, ovfs[o], left ? "%k, %a" : "%a, %k");
         /* one value in both places: one vreg under two constraints in one instruction */
         for (unsigned o = 0; o < sizeof bins / sizeof bins[0]; o++)
             put(b, "func @%s_same_%s(%%a: %s) -> (%s) {\n  %%r: %s = %s %%a, %%a\n  return %%r\n}\n", fname(bins[o]), ty, ty, ty, ty,

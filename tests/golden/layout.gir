@@ -65,3 +65,31 @@ func @spin(%n: i64, $0) -> (i64, st) export {
   }
   return %n, $0
 }
+
+func @early(%p: ptr, %n: i64, $0) -> (i64, st) export {
+  %z: i64 = const 0
+  %small: i64 = const 7
+  %d: i1 = icmp.ult %n, %small
+  if %d {
+    return %z, $0
+  } else {
+    yield
+  }
+  %v: i64, $1 = load %p, $0 align=8
+  %same: i1 = icmp.eq %v, %small
+  %w: i64 = if %same {
+    %a: i64 = mul %v, %n
+    yield %a
+  } else {
+    %b: i64 = add %v, %n
+    yield %b
+  }
+  %big: i1 = icmp.ugt %w, %n
+  $2 = if %big {
+    $3 = store %p, %w, $1 align=8
+    yield $3
+  } else {
+    yield $1
+  }
+  return %w, $2
+}

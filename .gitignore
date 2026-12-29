@@ -3,3 +3,5 @@ __pycache__/
 .DS_Store
 *.tmp
 *.log
+/docs/architecture.html
+/docs/architecture.pdf

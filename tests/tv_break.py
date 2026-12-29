@@ -27,8 +27,8 @@ PREDS = "eq ne slt sle sgt sge ult ule ugt uge".split()
 def answers(path, prog):
     out = []
     for args in re.findall(r"^#> (.*) => ", open(f"tests/mini/{prog}.mini", encoding="utf-8").read(), re.M):
-        r = subprocess.run([tool, "run", "--steps", "1000000", path, "@main", *args.split()], capture_output=True, text=True)
-        out.append((r.returncode, r.stdout, r.stderr if r.returncode == 1 else ""))
+        r = subprocess.run([tool, "run", "--steps", "20000000", path, "@main", *args.split()], capture_output=True, text=True)
+        out.append((r.returncode, r.stdout, r.stderr if r.returncode == 1 else "", "ran out of steps" in r.stderr))
     return out
 
 
@@ -60,7 +60,10 @@ def judge(job):
         f.write(text)
     if subprocess.run([tool, "check", path], capture_output=True).returncode:
         return "not valid", prog, how
-    if answers(path, prog) == answers(before, prog):
+    want = answers(before, prog)
+    if any(a[3] for a in want):
+        return "NO ANSWER", prog, how  # the program as written must end: else a text as good as it seems another
+    if answers(path, prog) == want:
         return "the same answers", prog, how
     try:
         r = subprocess.run([sys.executable, "tests/gir_tv.py", "verify", before, path, "--timeout-ms", "1500"], capture_output=True, timeout=30)
@@ -81,7 +84,9 @@ said = collections.Counter(d[0] for d in done)
 for d in done:
     if d[0] == "PROVED":
         print(f"tv_break: FAIL {d[1]}, {d[2]}: another answer, and proved equal")
-if said["PROVED"] or said["refused"] < count // 3:
+    if d[0] == "NO ANSWER":
+        print(f"tv_break: FAIL {d[1]} does not end in so many steps")
+if said["PROVED"] or said["NO ANSWER"] or said["refused"] < count // 3:
     print(f"tv_break: FAIL {dict(said)}")
     sys.exit(1)
 print(f"tv_break: ok ({said['refused']} broken texts with another answer refused, {said['the same answers']} with the same answers)")

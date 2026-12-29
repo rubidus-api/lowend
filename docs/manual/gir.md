@@ -299,7 +299,8 @@ lane types, and work on each lane by itself. `select`, `load`, `store` and `bitc
 | `insert` v, a `lane=K` | |
 | `shuffle` v, n | byte i is the byte of v that byte i of n numbers; 0 for a number past 15. `v16xi8` |
 
-lowend makes no lanes by itself: a loop over single numbers stays one.
+lowend makes lanes by itself only for whole rows of integers in an innermost loop (`+ - & | ^`, and their `| ^ &` or sum
+gathered; the pass `lanes`). A loop over single numbers of any other kind stays one.
 
 ```gir
 ; run: @hsum_scaled 1 2 3 4 => 100

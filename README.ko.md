@@ -1,8 +1,8 @@
-**한국어** | [English](README.md) — **lowend v0.1.0** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.1.0/lowend-v0.1.0.zip) · [PDF(구조, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.1.0/lowend-architecture-v0.1.0-ko.pdf) · [PDF(수학, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.1.0/lowend-math-v0.1.0-ko.pdf)
+**한국어** | [English](README.md) — **lowend v0.2.0** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.2.0/lowend-v0.2.0.zip) · [PDF(구조, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.2.0/lowend-architecture-v0.2.0-ko.pdf) · [PDF(수학, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.2.0/lowend-math-v0.2.0-ko.pdf)
 
 # lowend
 
-[Lowent](https://github.com/rubidus-api/lowent_lang) 언어를 위해 만든 컴파일러 뒷단이고, 순수 C로 썼습니다.
+<img src="docs/assets/icon.svg" alt="lowend 아이콘" width="128" height="128" align="right"> [Lowent](https://github.com/rubidus-api/lowent_lang) 언어를 위해 만든 컴파일러 뒷단이고, 순수 C로 썼습니다.
 앞단이 모듈을 글로 써서 주면, lowend가 검사하고 최적화해서 x86-64나 aarch64 리눅스 또는 x86-64 윈도우의
 어셈블리로, 또는 실행 파일로 돌려줍니다.
 
@@ -19,7 +19,7 @@ func @add(%a: i64, %b: i64) -> (i64) export {
 }
 ```
 
-> **상태:** 첫 판인 0.1.0입니다. x86-64 리눅스에서 잘 돌고 시험도 많이 거쳤습니다. aarch64 코드는
+> **상태:** 0.2.0입니다. x86-64 리눅스에서 잘 돌고 시험도 많이 거쳤습니다. aarch64 코드는
 > 아직 qemu에서만 돌려 보았습니다. C API와 글 형식은 앞으로 바뀔 수 있습니다.
 
 ## lowend의 특징
@@ -65,7 +65,7 @@ C에서는 `liblowend.a`를 링크하고 `lowend_assemble`을 부릅니다. [`do
 - [G-IR](docs/manual/gir.md): lowend가 읽는 언어(영어)
 - [C API](docs/manual/api.md)(영어)
 - [명령줄 도구](docs/manual/tool.md)(영어)
-- 한국어: [그림으로 보는 lowend의 구조](docs/architecture.pdf), 책 [«lowend의 수학»](docs/lowend-math-ko.pdf)
+- 한국어: [그림으로 보는 lowend의 구조](https://rubidus-api.github.io/lowend/architecture.html), 책 [«lowend의 수학»](https://rubidus-api.github.io/lowend/book/index.html)
 
 ## 대상
 
@@ -82,7 +82,7 @@ make test-core        # unit tests, proofs and the library as a client meets it
 make test-native      # executables against the interpreter, under GNU and LLVM tools
 make test-mini        # a small language compiled through lowend
 make asan             # test-core under the address and undefined-behaviour sanitizers
-make test             # everything, with over 200 deliberately broken copies that must be caught: long
+make test             # everything, with about 600 deliberately broken copies that must be caught: long
 ```
 
 없는 도구(`llvm-mc`, `lld`, `z3`, `gdb`)로 할 검사는 건너뛰고, 건너뛰었다고 알려 줍니다.
@@ -91,7 +91,7 @@ make test             # everything, with over 200 deliberately broken copies tha
 |---|---|
 | `include/`, `src/` | 헤더, 라이브러리와 도구 |
 | `tests/` | 시험과 작은 앞단 `tests/mini/` |
-| `docs/` | 매뉴얼, 구조 문서, 책 |
+| `docs/` | 매뉴얼과, 구조 문서를 만드는 스크립트 |
 | `vendor/proven/` | proven_c_lib의 일부를 고치지 않고 담은 것, [`VENDORED-proven.md`](vendor/VENDORED-proven.md) |
 
 ## 라이선스

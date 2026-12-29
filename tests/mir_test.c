@@ -80,7 +80,7 @@ static const m_instdesc insts[] = {
     {"mul", 3, W48, 0, M_FL_WRITES, FC, 0, o_add, 0}, /* defines only the carry */
     {"jmp2", 2, 0, M_IF_TERM | M_IF_JUMP, M_FL_NONE, 0, 0, o_blk2, 0},
 };
-static const m_target toy = {"toy", NPREGS, pregs, sizeof insts / sizeof insts[0], insts, 3, ccs, ccreads, 1};
+static const m_target toy = {"toy", NPREGS, pregs, sizeof insts / sizeof insts[0], insts, 3, ccs, ccreads, 1, 0};
 
 /* ---- building helpers ------------------------------------------------------------------ */
 
@@ -895,6 +895,15 @@ static void test_data(void) {
     CHECK(ms->kind == M_SK_DATA && ms->local && ms->nbytes == 3 && ms->align == 4 && ms->bytes[0] == 1 && strcmp(ms->name, "rec") == 0);
     CHECK(m_mod_data(&m, "x", 1, bytes, 3, 3, &e) == G_ERR_INVALID_ARG);
     CHECK(m_mod_data(&m, "x", 1, nullptr, 3, 4, &e) == G_ERR_INVALID_ARG);
+    uint32_t r = M_NONE;
+    OK(m_mod_data(&m, "far", 3, "\0\0\0\0\0\0\0\0", 8, 4, &r));
+    OK(m_mod_dist(&m, r, (const m_dist[]){{0, k}, {4, k}}, 2));
+    ms = g_vec_at(&m.syms, r);
+    CHECK(ms->ndist == 2 && ms->dist[1].at == 4 && ms->dist[1].to == k);
+    static const m_dist wrong[][2] = {{{4, 0}, {0, 0}}, {{0, 0}, {0, 0}}, {{0, 0}, {8, 0}}, {{2, 0}, {4, 0}}, {{0, 1}, {4, 0}}, {{0, 0}, {4, 9}}};
+    for (unsigned i = 0; i < 6; i++) CHECK(m_mod_dist(&m, r, wrong[i], 2) == G_ERR_INVALID_ARG);
+    CHECK(m_mod_dist(&m, k, (const m_dist[]){{0, k}}, 1) == G_ERR_INVALID_ARG); /* three bytes hold none */
+    CHECK(m_mod_dist(&m, 9, nullptr, 0) == G_ERR_INVALID_ARG && m_mod_dist(&m, r, nullptr, 1) == G_ERR_INVALID_ARG);
     OK(m_mod_data(&m, "empty", 5, nullptr, 0, 1, &e));
     CHECK(((const m_sym *)g_vec_at(&m.syms, e))->nbytes == 0);
     uint32_t f = M_NONE;

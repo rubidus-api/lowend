@@ -1374,11 +1374,18 @@ def render_html(d: dict) -> str:
         ("답을 아는 물음 건너뛰기(skip)", "g_pass_skip" in read_text(ROOT / "src/g_pass.c"), "영역을 나가는 길마다 지나온 `if`의 답과 내주는 상수를 모아, 다음 `if`의 답이 정해지면 그 뒤로 바로 감. 부호 있는 견줌과 없는 견줌을 구간으로 함께 셈. 트랩·읽기·쓰기·부름은 건너뛰지 않음"),
         ("정해진 갈래 잇기(short)", "g_pass_short" in read_text(ROOT / "src/g_pass.c"), "`a || b`, `a && b`: 앞 `if`의 한 팔이 상수를 주어 뒤 `if`가 정해지면 참거짓을 만들지 않고 그 자리로 바로 감. 코드를 베끼지 않음. 다른 패스가 멈춘 뒤에만 실행"),
         ("채우는 되풀이를 memset 으로(fill)", "g_pass_fill" in read_text(ROOT / "src/g_pass.c"), "0부터 `n`까지 한 바이트로 된 상수만 쓰는 되풀이를 `memset` 하나로. 도는 길과 나가는 길을 따로 걸어 그 밖의 일이 없음을 봄. `memset`을 스스로 만드는 모듈은 그대로 둠"),
+        ("갈래 없이 세기(count)", "g_pass_count" in read_text(ROOT / "src/g_pass.c"), "가장 안쪽 되풀이에서 `if c { x + 1 } else { x }`를 `x + zext c`로. x86-64는 견줌의 답을 자리올림에 두고 `adc`·`sbb` 하나로 더하거나 뺌. 자리올림에 둘 수 있는 견줌만. 이미 셈한 두 값 가운데 하나를 고르는 갈래는 `select`로"),
+        ("곱을 더하기로 나르기(strength)", "g_pass_strength" in read_text(ROOT / "src/g_pass.c"), "가장 안쪽 되풀이의 수 `i`와 바뀌지 않는 `n`의 곱을 바퀴마다 `n`씩 느는 인자로. 되풀이마다 둘까지. 넘침을 묻는 `mulo`는 그대로"),
+        ("행을 16바이트씩(lanes)", "g_pass_lanes" in read_text(ROOT / "src/g_pass.c"), "가장 안쪽 되풀이가 정수의 행에 하는 일을 그 앞에서 16바이트씩 함. 모든 물음이 지나갈 것이 확실한 바퀴만, 행이 겹치지 않을 때만. 나머지와 트랩은 그대로 남은 되풀이가 함. 복사는 `memcpy` 하나로. `gir_tv.py`가 앞의 토막이 되풀이의 `m` 바퀴와 같음을 Z3로 따로 증명"),
+        ("덮어쓸 피연산자 고르기", (ROOT / "src/l_x64_two.c").exists(), "x86-64의 두 주소 명령에서 여기서 끝나는 값을 덮어쓰고, 둘 다 더 쓰이면 `lea`로. 수명은 `m_live`로 정확히 봄"),
         ("나가는 길에서 셈하기(late)", "g_pass_late" in read_text(ROOT / "src/g_pass.c"), "`exit`와 `next`만 쓰는 `i + 1` 같은 셈을 그 자리로 옮김. 되풀이 안으로는 옮기지 않음. 맨 끝에 한 번"),
         ("작은 함수 펼치기(inline)", any("inline" in n for n in d["pass_files"]), "다른 패스가 멈춘 뒤에만 실행 — 크기 판단이 패스 순서와 무관, 되부름 고리마다 하나는 남김, `return`은 `block`의 `exit`로"),
         ("명령 고르기 · 블록 배치 · 안 쓰는 함수 빼기", "L_F_UNUSED" in read_text(ROOT / "src/l_common.h"), "`-O1`의 뒤끝 최적화: `--no-pass isel`/`layout`/`unused`로 끔"),
-        ("선형 스캔 배정기 품질 개선", (ROOT / "src/m_scan.c").exists() and "policy_spill_weight" in read_text(ROOT / "src/m_scan.c"), "루프 가중치·코얼레싱 힌트·상수 재계산·온디맨드 스크래치·정책 함수 분리 및 `m_check` 다중 위치 추적"),
+        ("선형 스캔 배정기 품질 개선", (ROOT / "src/m_scan.c").exists() and "policy_spill_weight" in read_text(ROOT / "src/m_scan.c"), "루프 가중치·코얼레싱 힌트·상수 재계산·온디맨드 스크래치·레지스터에 아직 있는 값은 되읽지 않음·아무도 읽지 않는 저장 빼기·정책 함수 분리 및 `m_check` 다중 위치 추적"),
         ("걸리지 않는 검사 빼기(checks)", "g_pass_checks" in read_text(ROOT / "src/g_pass.c"), "조건이 상수 0이거나, 같은 조건을 이미 통과한 `trapif`가 지배하거나, 그 조건의 `if`에서 0인 쪽으로 온 자리의 `trapif`를 뺌. 뺀 것은 근거와 함께 `--drops FILE`에 `drop:` 줄로 적고, `gir_tv.py check-certs --drops`가 사라진 수와 견줌"),
+        ("값의 차례로 검사 빼기(order)", "g_pass_order" in read_text(ROOT / "src/g_pass.c"), "`a <= b + w`의 모음을 들고 영역을 걸으며, 가장 짧은 길로 답이 나는 검사를 뺌: `v < n`이고 `n <= len`이면 `v < len`. `x <= n`이면 `x rem n`은 나눗셈 없이 견줌으로. 되풀이가 나르는 값은 짐작을 세워 들어올 때와 바퀴마다 참인 것만 씀. `gir_tv.py check-gone`이 빠진 검사를 하나씩 Z3로 따로 증명"),
+        ("검사를 하나씩 묻기(apart)", "g_pass_apart" in read_text(ROOT / "src/g_pass.c"), "`trapif a or b`를 `trapif a`, `trapif b`로. 트랩도 자리도 같아 밖에서 구별되지 않음. 비트를 만들어 합치는 대신 견주고 바로 뛰며, 한쪽만 걸릴 수 없어도 그것만 뺄 수 있음"),
+        ("한 값에 대한 물음을 집합으로(sets)", "g_pass_sets" in read_text(ROOT / "src/g_pass.c"), "한 값을 여러 상수와 견주는 순수한 블록과 `if`를 걸으며 답이 1인 값의 집합(토막 8개까지)을 셈하고, 더 싸면 다시 물음: 토막 하나는 `c - 48 <= 9`, 이어진 64개 안이면 `c <= 32`와 비트 표. 할 일이 없어진 블록도 걷음"),
         ("사실로 검사 빼기(fact)", "g_pass_facts" in read_text(ROOT / "src/g_pass.c"), "앞단이 증명서 번호와 함께 적은 구간(`2^w` 바퀴 위의 호)으로 비교가 늘 거짓인 `trapif`를 뺌. 쓴 증명서 번호를 `drop:` 줄에 적고, 다 쓴 사실은 `facts` 패스가 걷어냄(거짓이면 `g_run`이 멈춤)"),
     ]
     opt_rows = []
@@ -1702,6 +1709,7 @@ table.ultra code { font-size: 6.0pt; padding: 0 2px; }
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="lowend-source-hash" content="{d['source_hash']}">
   <title>lowend 내부 구조·수학적 기반·최적화 아키텍처</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <style>{css}</style>
 </head>
 <body>
@@ -2110,6 +2118,9 @@ def build_once(args: argparse.Namespace) -> int:
     pdf_ok = args.html_only or (pdf_path.is_file() and pdf_path.stat().st_size > 0)
 
     if args.check:
+        if not html_path.exists() and not pdf_path.exists():
+            print("docs-check: ok (not made here; `make docs` makes them)")
+            return 0
         if existing_hash == src_hash and pdf_ok:
             print(f"docs-check: ok (hash={src_hash[:16]})")
             return 0

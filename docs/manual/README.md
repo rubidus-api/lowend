@@ -6,7 +6,7 @@
 
 In Korean, for readers who want to know how lowend works inside:
 
-- [`../architecture.html`](../architecture.html) ([PDF](../architecture.pdf)): the parts of lowend and how a module
-  goes through them, in diagrams. `make docs` makes it again from the source.
-- [`../book/index.html`](../book/index.html) ([PDF](../lowend-math-ko.pdf)): «lowend의 수학», the mathematics
+- [The architecture](https://rubidus-api.github.io/lowend/architecture.html) ([PDF](https://rubidus-api.github.io/lowend/architecture.pdf)): the parts of lowend and how a module
+  goes through them, in diagrams. `make docs` makes it from the source, as `docs/architecture.html`.
+- [The book](https://rubidus-api.github.io/lowend/book/index.html) ([PDF](https://rubidus-api.github.io/lowend/lowend-math-ko.pdf)): «lowend의 수학», the mathematics
   behind lowend from high-school level up, in 35 chapters.

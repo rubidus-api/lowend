@@ -71,10 +71,10 @@ static_assert(EXIT_RUN_OTHER == G_RUN_EXIT_NOCODE, "a trap without a code exits 
 static int usage(void) {
     fputs("usage: lowend check FILE...\n"
           "       lowend fmt [--check] FILE\n"
-          "       lowend opt [-O0|-O1] [--no-pass NAME]... [--drops OUT] FILE [-o OUT.gir]\n"
+          "       lowend opt [-O0|-O1] [--no-pass NAME]... [--no-places] [--drops OUT] FILE [-o OUT.gir]\n"
           "       lowend run [--steps N] FILE @F [ARG]...\n"
-          "       lowend asm [--target NAME] [-O0|-O1] [--no-pass NAME]... [--drops OUT] [--preserve-none] FILE [-o OUT.s]\n"
-          "       lowend build [--target NAME] [--libc FILE|none] [-O0|-O1] [--no-pass NAME]... [--drops OUT] [--preserve-none] FILE [@F] -o EXE [OBJECT]...\n"
+          "       lowend asm [--target NAME] [-O0|-O1] [--no-pass NAME]... [--no-places] [--drops OUT] [--preserve-none] FILE [-o OUT.s]\n"
+          "       lowend build [--target NAME] [--libc FILE|none] [-O0|-O1] [--no-pass NAME]... [--no-places] [--drops OUT] [--preserve-none] FILE [@F] -o EXE [OBJECT]...\n"
           "       lowend --version\n",
           stderr);
     return EXIT_USAGE;
@@ -400,7 +400,7 @@ done:
     return rc;
 }
 
-/* Parses -O0 / -O1 / --no-pass NAME / --drops OUT (and --target NAME and --preserve-none when xflags is not null,
+/* Parses -O0 / -O1 / --no-pass NAME / --no-places / --drops OUT (and --target NAME and --preserve-none when xflags is not null,
  * for asm and build, which also take the back end's passes; and --libc FILE when libc is not). Returns 0 on ok, EXIT_USAGE on a bad
  * option or an unknown pass name. */
 static int parse_opt_flags(int *argc, char ***argv, lowend_options *o, const char **dis, const char **drops, uint32_t *xflags,
@@ -414,6 +414,8 @@ static int parse_opt_flags(int *argc, char ***argv, lowend_options *o, const cha
             o->level = 0;
         } else if (strcmp(flag, "-O1") == 0) {
             o->level = 1;
+        } else if (strcmp(flag, "--no-places") == 0) {
+            o->no_places = 1;
         } else if (strcmp(flag, "--no-pass") == 0) {
             if (*argc < 2) return usage();
             const char *name = (*argv)[1];
