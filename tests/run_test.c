@@ -1026,6 +1026,85 @@ static void test_facts(void) {
     unload(&p);
 }
 
+/* A run stops where the bytes said to be readable are not all in one live object; of none, nothing is said. */
+static void test_readable(void) {
+    prog p;
+    load(&p, "gir 1 ptrbits=64\n"
+             "data @d x\"0102030405060708\" align=1\n"
+             "func @at(%k: i64, %n: i64) -> () {\n%d: ptr = symaddr @d\n%p: ptr = ptradd %d, %k\nreadable %p, %n\nreturn\n}\n"
+             "func @left($s) -> (ptr, st) {\n%q: ptr, $1 = slot $s size=8 align=8\nreturn %q, $1\n}\n"
+             "func @dead(%n: i64, $s) -> (st) {\n%q: ptr, $1 = call @left($s)\nreadable %q, %n\nreturn $1\n}\n"
+             "func @func(%n: i64) -> () {\n%q: ptr = symaddr @left\nreadable %q, %n\nreturn\n}\n"
+             "func @slot(%n: i64, $s) -> (i8, st) {\n%q: ptr, $1 = slot $s size=8 align=8\nreadable %q, %n\n%v: i8, $2 = load %q, $1 align=1\nreturn %v, $2\n}\n");
+    static const struct { int64_t k, n; g_run_why why; } at[] = {
+        {0, 8, G_RUN_WHY_NONE}, {3, 5, G_RUN_WHY_NONE}, {8, 0, G_RUN_WHY_NONE}, {900, 0, G_RUN_WHY_NONE}, {0, 9, G_RUN_WHY_BOUNDS},
+        {3, 6, G_RUN_WHY_BOUNDS}, {-1, 1, G_RUN_WHY_BOUNDS}, {8, 1, G_RUN_WHY_BOUNDS}, {1, -1, G_RUN_WHY_BOUNDS}, {0, INT64_MIN, G_RUN_WHY_BOUNDS}};
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) {
+        g_word a[] = {W((uint64_t)at[i].k), W((uint64_t)at[i].n)};
+        const g_run_out o = call(&p, "at", a, 2, nullptr, 0, 0, 0);
+        CHECK(o.why == at[i].why && o.end == (at[i].why == G_RUN_WHY_NONE ? G_RUN_RETURNED : G_RUN_MEMORY));
+    }
+    for (uint64_t n = 0; n < 2; n++) {
+        g_word a[] = {W(n), W(0)}, out[2];
+        CHECK(call(&p, "dead", a, 2, out, 1, 0, 0).why == (n ? G_RUN_WHY_DEAD : G_RUN_WHY_NONE));
+        CHECK(call(&p, "func", a, 1, nullptr, 0, 0, 0).why == (n ? G_RUN_WHY_NOT_DATA : G_RUN_WHY_NONE));
+        a[0] = W(8 + n);
+        CHECK(call(&p, "slot", a, 2, out, 2, 0, 0).why == (n ? G_RUN_WHY_BOUNDS : G_RUN_WHY_NONE));
+    }
+    unload(&p);
+}
+
+/* Places: what a run does with them, and where it stops. `at` is one thing done in @go after the place %p is made for a
+ * task on the stack %t; the task gives back what it got, one more each time. */
+static void test_contexts(void) {
+    static const struct { const char *what, *at; g_run_why why; uint64_t gives; } t[] = {
+        {"asked twice", "$a = swapctx %m, %p, $n\n$z = swapctx %m, %p, $a\n", G_RUN_WHY_NONE, 2},
+        {"not at all", "$z = swapctx %m, %m, $n\n", G_RUN_WHY_NONE, 0},
+        {"never kept", "$z = swapctx %m, %u, $n\n", G_RUN_WHY_PLACE, 0},
+        {"gone on from already", "$a = swapctx %m, %p, $n\n$b = memcpy %u, %p, %k64, $a\n$c = swapctx %m, %p, $b\n$d = memcpy %p, %u, %k64, $c\n$z = swapctx %m, %p, $d\n", G_RUN_WHY_PLACE, 0},
+        {"back to where one was", "$a = swapctx %m, %p, $n\n$z = swapctx %u, %m, $a\n", G_RUN_WHY_PLACE, 0},
+        {"copied elsewhere", "$a = memcpy %u, %p, %k64, $n\n$z = swapctx %m, %u, $a\n", G_RUN_WHY_PLACE, 0},
+        {"left and made again", "$a = swapctx %m, %p, $n\n$b = newctx %p, %t, %size, %fn, %m, $a\n$z = swapctx %m, %p, $b\n", G_RUN_WHY_NONE, 2},
+        {"its stack given to another", "$a = newctx %u, %t2, %k1024, %fn, %m, $n\n$z = swapctx %m, %p, $a\n", G_RUN_WHY_PLACE, 0},
+        {"the other goes on", "$a = newctx %u, %t2, %k1024, %fn, %m, $n\n$z = swapctx %m, %u, $a\n", G_RUN_WHY_NONE, 1},
+        {"a small stack", "$z = newctx %u, %t2, %k64, %fn, %m, $n\n", G_RUN_WHY_STACK, 0},
+        {"more than the stack's bytes", "$z = newctx %u, %t2, %size, %fn, %m, $n\n", G_RUN_WHY_BOUNDS, 0},
+        {"a place in its own stack", "$z = newctx %t, %t, %size, %fn, %m, $n\n", G_RUN_WHY_OVERLAP, 0},
+        {"places half on each other", "%m16: ptr = ptradd %m, %k16\n$z = swapctx %m16, %m, $n\n", G_RUN_WHY_OVERLAP, 0},
+        {"a place off sixteen", "%m8: ptr = ptradd %m, %k8\n$z = swapctx %m8, %p, $n\n", G_RUN_WHY_ALIGN, 0},
+        {"a place that is short", "%m80: ptr = ptradd %m, %k80\n$z = swapctx %m80, %p, $n\n", G_RUN_WHY_BOUNDS, 0},
+        {"starts at no function", "$z = newctx %u, %t, %size, %t, %m, $n\n", G_RUN_WHY_START, 0},
+        {"starts at one that is not cabi", "%g: ptr = symaddr @plain\n$z = newctx %u, %t, %size, %g, %m, $n\n", G_RUN_WHY_START, 0},
+        {"starts at one of another type", "%g: ptr = symaddr @other\n$z = newctx %u, %t, %size, %g, %m, $n\n", G_RUN_WHY_START, 0},
+        {"the first function returns", "%g: ptr = symaddr @ends\n$a = newctx %u, %t, %size, %g, %m, $n\n$z = swapctx %m, %u, $a\n", G_RUN_WHY_ENDED, 0},
+        {"the stack it stands on made anew", "%g: ptr = symaddr @anew\n$a = newctx %p, %t, %size, %g, %m, $n\n$z = swapctx %m, %p, $a\n", G_RUN_WHY_STACK, 0},
+        {"the stack was a slot of what returned", "$a = call @lent(%p, %m, $n)\n$z = swapctx %m, %p, $a\n", G_RUN_WHY_PLACE, 0},
+    };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[4096];
+        const int len = snprintf(text, sizeof text, "gir 1 ptrbits=64\n"
+            "func @plain(%%m: ptr, $s) -> (st) {\nreturn $s\n}\nfunc @other(%%m: ptr, %%n: i64, $s) -> (st) cabi {\nreturn $s\n}\nfunc @ends(%%m: ptr, $s) -> (st) cabi {\nreturn $s\n}\n"
+            "func @anew(%%m: ptr, $s) -> (st) cabi {\n%%k: i64 = const 192\n%%tp: ptr = ptradd %%m, %%k\n%%t: ptr, $1 = load %%tp, $s align=8\n%%k8: i64 = const 64\n%%p: ptr = ptradd %%m, %%k8\n%%z: i64 = const 4096\n%%g: ptr = symaddr @ends\n$2 = newctx %%p, %%t, %%z, %%g, %%m, $1\nreturn $2\n}\n"
+            "func @task(%%m: ptr, $s) -> (st) cabi {\n%%k64: i64 = const 64\n%%k128: i64 = const 128\n%%one: i64 = const 1\n%%p: ptr = ptradd %%m, %%k64\n%%o: ptr = ptradd %%m, %%k128\n"
+            "$e = loop ($l = $s) {\n%%v: i64, $1 = load %%o, $l align=8\n%%w: i64 = add %%v, %%one\n$2 = store %%o, %%w, $1 align=8\n%%u: ptr = ptradd %%o, %%k64\n%%by: ptr, $3 = load %%p, $2 align=8\n$4 = swapctx %%p, %%m, $3\nnext $4\n}\nreturn $e\n}\n"
+            "func @lent(%%p: ptr, %%m: ptr, $s) -> (st) {\n%%t: ptr, $1 = slot $s size=4096 align=16\n%%z: i64 = const 4096\n%%fn: ptr = symaddr @task\n$2 = newctx %%p, %%t, %%z, %%fn, %%m, $1\nreturn $2\n}\n"
+            "func @go($s) -> (i64, st) {\n%%k8: i64 = const 8\n%%k16: i64 = const 16\n%%k64: i64 = const 64\n%%k80: i64 = const 208\n%%k128: i64 = const 128\n%%k192: i64 = const 192\n%%k1024: i64 = const 1024\n%%size: i64 = const 4096\n"
+            "%%m: ptr, $1 = slot $s size=256 align=16\n%%u: ptr, $2 = slot $1 size=64 align=16\n%%t: ptr, $3 = slot $2 size=4096 align=16\n%%p: ptr = ptradd %%m, %%k64\n%%o: ptr = ptradd %%m, %%k128\n%%tp: ptr = ptradd %%m, %%k192\n"
+            "$4 = store %%tp, %%t, $3 align=8\n%%t2: ptr = ptradd %%t, %%k1024\n%%fn: ptr = symaddr @task\n$n = newctx %%p, %%t, %%size, %%fn, %%m, $4\n%s%%r: i64, $r = load %%o, $z align=8\nreturn %%r, $r\n}\n", t[k].at);
+        CHECK(len > 0 && (size_t)len < sizeof text);
+        prog p;
+        load(&p, text);
+        for (int again = 0; again < 2; again++) { /* the second run finds nothing of the first */
+            g_word out[2] = {W(77), W(0)};
+            const g_run_out o = call(&p, "go", &(g_word){0}, 1, out, 2, 0, 0);
+            const bool ok = o.why == t[k].why && o.end == (t[k].why ? G_RUN_MEMORY : G_RUN_RETURNED) && (t[k].why || out[0].lo == t[k].gives);
+            if (!ok) fprintf(stderr, "run_test: contexts: %s: %s (%s), %llu\n", t[k].what, g_run_end_name(o.end), g_run_why_text(o.why), (unsigned long long)out[0].lo);
+            CHECK(ok);
+        }
+        unload(&p);
+    }
+}
+
 static void test_layout(void) {
     prog a, b;
     load(&a, layouttext);
@@ -1364,6 +1443,8 @@ int main(int argc, char **argv) {
     test_memory();
     test_classes();
     test_facts();
+    test_readable();
+    test_contexts();
     test_layout();
     test_entry();
     { /* byval isolation, s = f(s) aliasing, zero-fill count, align/bounds stops, calli.c checks */

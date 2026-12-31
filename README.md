@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **lowend v0.3.0** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.3.0/lowend-v0.3.0.zip) · [PDF(architecture, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.3.0/lowend-architecture-v0.3.0-ko.pdf) · [PDF(mathematics, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.3.0/lowend-math-v0.3.0-ko.pdf)
+[한국어](README.ko.md) | **English** — **lowend v0.4.0** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.4.0/lowend-v0.4.0.zip) · [PDF(architecture, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.4.0/lowend-architecture-v0.4.0-ko.pdf) · [PDF(mathematics, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.4.0/lowend-math-v0.4.0-ko.pdf)
 
 # lowend
 
@@ -19,7 +19,7 @@ func @add(%a: i64, %b: i64) -> (i64) export {
 }
 ```
 
-> **Status:** 0.3.0. It works and is tested hard on x86-64 Linux; its aarch64 code has
+> **Status:** 0.4.0. It works and is tested hard on x86-64 Linux; its aarch64 code has
 > run under qemu only. The C API and the text form may still change.
 
 ## Why lowend

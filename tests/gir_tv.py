@@ -129,6 +129,9 @@ class Module:
     slot_plan: list[tuple] | None = None  # the slots of the other program still to be met: a slot takes its place
     bounds: list[tuple] = field(default_factory=list)  # (place in trace, claim): each access is inside its object
     returns: int = 0  # how many returns of the function itself were met
+    readable: list[tuple] = field(default_factory=list)  # (span, when, p, n): what the `readable` statements say
+    ranges: list[tuple] = field(default_factory=list)  # (place in trace, span, when, address, bytes, a load, root)
+    span: int = 0  # goes up where memory may be taken away: at a call that may reach C, at a loop with one in it
     shown: set[int] = field(default_factory=set)  # slots whose address goes where it is not followed
     kept: dict[str, bytes] = field(default_factory=dict)  # data that holds what it began with (kept_data)
     rounds: bool = False  # loops that constants alone end are run round by round, not from any state
@@ -719,7 +722,7 @@ def fills(fn: Func, ptr_bits: int, timeout_ms: int) -> int:
                     "shl": lambda: a[0] << a[1], "zext": lambda: z3.ZeroExt(w - a[0].size(), a[0]),
                     "icmp": lambda: z3.If(eval_icmp(sub, a[0], a[1]), bv_val(1, 1), bv_val(0, 1)),
                 }[op]()
-            elif op not in ("const", "fact"):
+            elif op not in ("const", "fact", "readable"):
                 raise Other
         raise Other
 
@@ -920,7 +923,7 @@ def undone(fn: Func, mod: Module, timeout_ms: int) -> int:
         return z3.BitVec(f"u{name}", ty_bits(kinds[name], pb))
 
     pure = {"const", "add", "sub", "mul", "and", "or", "xor", "shl", "shr", "ptradd", "icmp", "select", "zext", "sext", "trunc",
-            "bitcast", "addo", "subo", "mulo", "splat", "extract"}
+            "bitcast", "addo", "subo", "mulo", "splat", "extract", "vicmp", "ctz"}
 
     def is_pure(nd: Node) -> bool:
         return nd.op.partition(".")[0] in pure and not any(b for b in arms_of(nd))
@@ -970,7 +973,7 @@ def undone(fn: Func, mod: Module, timeout_ms: int) -> int:
                 seen = (*seen, (puts, env[nd.args[0]], env[v], parse_int_lit(nd.attrs.get("class", "0")), parse_int_lit(nd.attrs.get("align", "1"))))
             elif is_pure(nd):
                 run(nd, env)
-            elif op != "fact":
+            elif op not in ("fact", "readable"):
                 raise Other
         raise Other
 
@@ -985,7 +988,58 @@ def undone(fn: Func, mod: Module, timeout_ms: int) -> int:
         env.update(are)
         nodes[at : at + 1] = other[:-1]
 
-    def one(nodes: list[Node], at: int, env: dict) -> None:
+    def looked(work: Node, after: list[Node], loop: Node, env: dict, start: dict, ends: dict, given: list, live: list) -> None:
+        """The arm looks for a byte with lanes and changes nothing: it leaves the parameter i of L that grows by 1
+        further on. In any round of it, from any i: each number L would have between this i and the one it goes on or
+        ends with is one with which L goes round, the bytes being those that lie there; i grows; and it reads what is
+        stated `readable` alone. By induction L comes from where it begins to where the arm ends, and only reads."""
+        mem = z3.Array("bytes_there", z3.BitVecSort(pb), z3.BitVecSort(8))
+        i, i0 = work.params[0][0], work.params[0][2]
+        moved = [p for p in start if not z3.eq(z3.simplify(ends[p]), z3.simplify(start[p]))]
+        if after or len(moved) != 1 or not z3.eq(ends[moved[0]], free(work.results[0].name)):
+            raise Other
+        n = moved[0]
+        show(env[i0] == start[n], *given)
+        env = env | {i: free(i)}
+
+        def there(seen: tuple) -> list:
+            """What the loads of a way give: the bytes at their places."""
+            swap: list = []
+            for puts, addr, v, _, _ in seen:
+                if puts:
+                    raise Other
+                at = z3.simplify(z3.substitute(addr, *swap))
+                got = [z3.Select(mem, z3.simplify(at + k)) for k in reversed(range(v.size() // 8))]
+                swap.append((v, z3.Concat(*got) if len(got) > 1 else got[0]))
+            return swap
+
+        for when, seen, out, got in ways(work.body, dict(env), (), ()):
+            if out is None or out > 0:
+                raise Other
+            swap = there(seen)
+            holds = [*given, *(z3.substitute(w, *swap) for w in when)]
+            to = z3.substitute(got[0], *swap)
+            for _, addr, v, _, align in seen:
+                if align != 1:
+                    raise Other
+                show(z3.Or(*(within(addr, v.size() // 8, p, k) for p, k in live)), *holds)
+            far = to - env[i]
+            show(z3.ULE(far, 16), *holds)
+            if out < 0:
+                show(z3.UGT(to, env[i]), *holds)
+            for e in range(16):
+                here = [*holds, z3.UGT(far, e)]
+                state = start | {n: env[i] + e}
+                for w, reads, on, gives in ways(loop.body, env | state, (), ()):
+                    swap2 = there(reads)
+                    w = [z3.substitute(c, *swap2) for c in w]
+                    if on != -1:
+                        show(z3.BoolVal(False), *here, *w)
+                        continue
+                    for p, v in zip(start, gives):
+                        show(z3.substitute(v, *swap2) == (state[p] + 1 if p == n else state[p]), *here, *w)
+
+    def one(nodes: list[Node], at: int, env: dict, held: list, live: list) -> None:
         nd, outer = nodes[at], env
         to = next((k for k in range(at + 1, len(nodes)) if not is_pure(nodes[k])), None)
         if to is None or nodes[to].op != "loop":
@@ -1041,6 +1095,11 @@ def undone(fn: Func, mod: Module, timeout_ms: int) -> int:
                 run(n, e)
             return {p: e[v] for p, t, v in loop.params if t != "st"}
         ends, start = begun(fast, gives), begun(slow, other[-1].args)
+
+        if work.op == "loop" and [t for _, t, _ in work.params] == [f"i{pb}", "st"] and not count_ops_in_nodes(work.body, "store"):
+            looked(work, after, loop, fast, start, ends, [go, *held], live)
+            leave_out(nd, other, nodes, at, dict(zip(named, (slow[v] for v in other[-1].args))), outer)
+            return
 
         # 1: a round of L from any state, and which of its parameters count
         any_ = env | {p: free(p) for p in start}
@@ -1145,20 +1204,36 @@ def undone(fn: Func, mod: Module, timeout_ms: int) -> int:
                     show(v == start[p], go)
         leave_out(nd, other, nodes, at, dict(zip(named, (slow[v] for v in other[-1].args))), outer)
 
-    def walk(nodes: list[Node], env: dict) -> None:
+    def comes_to(nodes: list[Node], depth: int = 0) -> bool:
+        """Whether some way through this arm goes on after the node the arm is of."""
+        return any((n.op == "exit" and n.exit_k == depth) or any(comes_to(b, depth + 1) for b in arms_of(n)) for n in nodes)
+
+    def walk(nodes: list[Node], env: dict, held: list, live: list) -> None:
+        """`held`: what is so at this place. `live`: what is stated readable here."""
         nonlocal found
         at = 0
         while at < len(nodes):
             nd = nodes[at]
             if nd.op == "if" and any(n.op in ("loop", "memcpy") for n in [*nd.body, *nd.else_body]):
                 try:
-                    one(nodes, at, env)
+                    one(nodes, at, env, held, live)
                     found += 1
                     continue
                 except (Other, KeyError, z3.Z3Exception):
                     pass
+            lost = frees(mod, nd)
+            asks = (env[nd.args[0]] == 1, env[nd.args[0]] != 1) if nd.op in ("if", "trapif") else ()
             for arm in arms_of(nd):
-                walk(arm, env | {p: free(p) for p, t, _ in nd.params if t != "st"})
+                more = [asks[arm is nd.else_body]] if nd.op == "if" else []
+                walk(arm, env | {p: free(p) for p, t, _ in nd.params if t != "st"}, held + more, [] if lost and nd.op == "loop" else live)
+            if nd.op == "trapif":
+                held = [*held, asks[1]]
+            if nd.op == "if" and comes_to(nd.body) != comes_to(nd.else_body):
+                held = [*held, asks[comes_to(nd.else_body)]]
+            if lost:
+                live = []
+            if nd.op == "readable":
+                live = [*live, tuple(env[a] for a in nd.args)]
             if is_pure(nd):
                 run(nd, env)
             else:
@@ -1179,7 +1254,7 @@ def undone(fn: Func, mod: Module, timeout_ms: int) -> int:
     if not any_ahead(fn.body):
         return 0
     collect(fn.body)
-    walk(fn.body, {v: free(v) for v, t, _ in fn.params if t != "st"})
+    walk(fn.body, {v: free(v) for v, t, _ in fn.params if t != "st"}, [], [])
     rename(fn.body)
     return found
 
@@ -1426,6 +1501,8 @@ class CannotFire:
                 v = env[nd.args[0]]
                 lo, hi = (bv_val(parse_int_lit(nd.attrs[k]), v.size()) for k in ("lo", "hi"))
                 sol.add(z3.ULE(v - lo, hi - lo))
+                continue
+            if op == "readable":
                 continue
             vals = [r for r in nd.results if r.ty != "st"]
             if op in ("if", "block", "loop", "switch"):
@@ -2226,6 +2303,61 @@ def note_event(mod: "Module", event: Event) -> int:
     return len(mod.events) - 1
 
 
+def frees(mod: "Module", nd: Node, stack: tuple[str, ...] = ()) -> bool:
+    """Whether this node, or one inside it, may come to run C code, which may take memory away."""
+    if nd.op in ("call", "tailcall") and nd.sym in mod.funcs:
+        return nd.sym not in stack and any(frees(mod, n, (*stack, nd.sym)) for n in mod.funcs[nd.sym].body)
+    if nd.op.partition(".")[0] in ("call", "tailcall", "calli", "newctx", "swapctx"):
+        return True
+    return any(frees(mod, n, stack) for b in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)) for n in b)
+
+
+def said_readable(p, n, root: int | None):
+    """What `readable p, n` says of the numbers: the bytes do not go round the end and lie in one object."""
+    pb = p.size()
+    lo, hi, _ = region_of(pb)
+    last = p + n - 1
+
+    def inside(o: int):
+        if o == OUT:
+            return z3.Or(z3.ULT(last, bv_val(lo, pb)), z3.UGE(p, bv_val(hi, pb)))
+        return z3.And(z3.ULE(p - o, bv_val(SLOTS[o], pb)), z3.ULE(n, bv_val(SLOTS[o], pb) - (p - o)))
+    where_ = inside(root) if root is not None else z3.Or(inside(OUT), *(inside(o) for o in SLOTS))
+    return z3.Implies(n != 0, z3.And(z3.ULE(p, last), where_))
+
+
+def within(addr, nb: int, p, n):
+    return z3.And(z3.UGE(n, nb), z3.ULE(addr - p, n - nb))
+
+
+def may_read(b_mod: "Module", a_mod: "Module") -> list[tuple]:
+    """(place in trace, claim) for each load of AFTER, and each `readable` there: BEFORE touches each of its bytes, or
+    states them readable, with no call between that may take them away; and it states what AFTER states."""
+    out = []
+    say = z3.simplify
+    was = [(span, say(act), say(addr), nb) for _, span, act, addr, nb, _, _ in b_mod.ranges]
+    said = [(span, say(act), say(p), say(n)) for span, act, p, n in b_mod.readable]
+    for at, span, act, addr, nb, is_load, root in a_mod.ranges:
+        if not is_load or root not in (OUT, None):
+            continue
+        act, addr = say(act), say(addr)
+        here = [w for w in was if w[0] == span]
+        if any(z3.eq(addr, a) and nb <= n and z3.eq(act, w) for _, w, a, n in here):
+            continue
+        far = [(w, a, n, const_of(say(addr - a))) for _, w, a, n in here]
+        pb = addr.size()
+        near = [f for f in far if f[3] is not None and ((f[3] + nb - 1) % (1 << pb) < f[2] + nb - 1)]
+        if not near:
+            near = [f for f in far if f[3] is None]
+        each = z3.And(*(z3.Or(*(z3.And(w, z3.ULT(addr + k - a, bv_val(n, pb))) for w, a, n, _ in near)) for k in range(nb)))
+        out.append((at, z3.Implies(act, z3.Or(each, *(z3.And(w, within(addr, nb, p, n)) for sp, w, p, n in said if sp == span)))))
+    for span, act, p, n in a_mod.readable:
+        act, p, n = say(act), say(p), say(n)
+        if not any(sp == span and z3.eq(w, act) and z3.eq(q, p) and z3.eq(k, n) for sp, w, q, k in said):
+            out.append((0, z3.Implies(act, z3.Or(*(z3.And(w, q == p, k == n) for sp, w, q, k in said if sp == span)))))
+    return out
+
+
 def unknown_code(mod: "Module", st: ExecState, act, parts: list) -> int:
     """Something whose doing is not known here: an event that sees memory and may change all of it. The k-th ones of
     two programs share a name for what they leave, which is right once they are the same event on the same memory."""
@@ -2239,7 +2371,7 @@ def lead(fn: Func) -> Func | None:
     and the way out, and on the other way the call itself. That is the same as the call where what comes before the
     question only computes, reads and checks: done twice in a row it gives the same. None for any other function."""
     before = {"const", "symaddr", "add", "sub", "mul", "and", "or", "xor", "shl", "shr", "ptradd", "icmp", "select", "zext", "sext",
-              "trunc", "bitcast", "addo", "subo", "mulo", "fact", "trapif", "load"}
+              "trunc", "bitcast", "addo", "subo", "mulo", "fact", "readable", "trapif", "load"}
     at = next((k for k, nd in enumerate(fn.body) if nd.op == "if"), None)
     if at is None or any(nd.op.partition(".")[0] not in before or "volatile" in nd.flags for nd in fn.body[:at]):
         return None
@@ -2403,6 +2535,8 @@ def exec_nodes(
                     st.env[r.name], st.tys[r.name] = bv_val(0, ty_bits(r.ty, ptr_bits)), r.ty
             continue
         show_slots(mod, st, nd, op, callee is not None)
+        if mod is not None and (op == "loop" or (op in ("call", "tailcall", "calli", "newctx", "swapctx") and callee is None)) and frees(mod, nd):
+            mod.span += 1
 
         # Skip pure state-only results mapping
         if op == "const":
@@ -2454,6 +2588,7 @@ def exec_nodes(
             note_access(mod, nd, act, addr, nb, ptr_bits, False)
             root, al = root_of(st, nd.args[0]), parse_int_lit(nd.attrs.get("align", "1"))
             bound(mod, act, addr, nb, root, al)
+            mod.ranges.append((len(mod.trace), mod.span, act, addr, nb, True, root))
             v = kept_bytes(mod, addr, nb) if val_res.ty in TY_INT_BITS and "volatile" not in nd.flags else None
             if v is None:
                 v = where(act, z3_load(live, addr, nb, root, al))
@@ -2471,6 +2606,7 @@ def exec_nodes(
             note_access(mod, nd, act, addr, nb, ptr_bits, True)
             root, al = root_of(st, nd.args[0]), parse_int_lit(nd.attrs.get("align", "1"))
             bound(mod, act, addr, nb, root, al)
+            mod.ranges.append((len(mod.trace), mod.span, act, addr, nb, False, root))
             new_mem = z3_store(st.mem, addr, val, nb, root, al)
             live = new_mem if live is st.mem else z3_store(live, addr, val, nb, root, al)
             st.mem = of = z3.If(act, new_mem, st.mem)
@@ -2496,6 +2632,7 @@ def exec_nodes(
                 if sz_i:
                     bound(mod, act, dst, sz_i, to)
                     bound(mod, act, src, sz_i, of_)
+                    mod.ranges += [(len(mod.trace), mod.span, act, x, sz_i, False, r) for x, r in ((dst, to), (src, of_))]
                     st.mem = z3.If(act, z3_copy_mem(st.mem, dst, src, sz_i, to, of_), st.mem)
             else:
                 unknown_code(mod, st, act, [bv_val(0x201, 16), dst, src, sz_expr])
@@ -2509,6 +2646,7 @@ def exec_nodes(
             if sz_i is not None:
                 if sz_i:
                     bound(mod, act, dst, sz_i, root_of(st, nd.args[0]))
+                    mod.ranges.append((len(mod.trace), mod.span, act, dst, sz_i, False, root_of(st, nd.args[0])))
                     st.mem = z3.If(act, z3_fill_mem(st.mem, dst, val8, sz_i, root_of(st, nd.args[0])), st.mem)
             else:
                 unknown_code(mod, st, act, [bv_val(0x202, 16), dst, val8, sz_expr])
@@ -2519,6 +2657,13 @@ def exec_nodes(
             lo, hi = (bv_val(parse_int_lit(nd.attrs[k]), v.size()) for k in ("lo", "hi"))
             if mod is not None:
                 mod.claims.append(z3.Implies(act, z3.ULE(v - lo, hi - lo)))
+            continue
+
+        if op == "readable":
+            p, n = (st.env[a] for a in nd.args)
+            if mod is not None:
+                mod.claims.append(z3.Implies(act, said_readable(p, n, root_of(st, nd.args[0]))))
+                mod.readable.append((mod.span, act, p, n))
             continue
 
         if op == "trapif":
@@ -2702,7 +2847,7 @@ def exec_nodes(
                 st.tys[r.name] = r.ty
             continue
 
-        if op in ("aload", "astore", "armw", "acas", "fence"):
+        if op in ("aload", "astore", "armw", "acas", "fence", "newctx", "swapctx"):
             # Other threads may run here: an event that sees memory, may change it, and gives anything
             given = [st.env[a] for a in nd.args if not a.startswith("$")]
             vals = [r for r in nd.results if r.ty != "st"]
@@ -2872,6 +3017,7 @@ def build_func_summary(mod: Module, fn: Func, init_params: list, init_mem):
     for _ in range(2):
         mod.touched, mod.claims, mod.events, mod.loops, mod.quots, mod.highs, mod.symbols, mod.prods, mod.cmps = [], [], [], [], [], [], set(), [], []
         mod.places = []
+        mod.readable, mod.ranges, mod.span = [], [], 0
         mod.trace, mod.slots, mod.bounds, mod.slot_plan = [], [], [], plan
         slot_ranges: list[tuple[int, int]] = []
         env, tys = {}, {}
@@ -3194,7 +3340,7 @@ def verify_func(b_mod: Module, a_mod: Module, fname: str, timeout_ms: int, relat
     given = [*b_mod.claims, *(c for _, c in b_mod.bounds)]  # of the input alone: a claim of the output proves nothing
     solver.add(*given)
     known = {c.get_id() for c in given}
-    to_prove = [(at, c) for at, c in a_mod.bounds if c.get_id() not in known]
+    to_prove = [(at, c) for at, c in a_mod.bounds if c.get_id() not in known] + may_read(b_mod, a_mod)
 
     solver.add(*(z3.Implies(when, q == form) for when, q, form in division_forms([b_mod, a_mod])))
 
@@ -5523,6 +5669,79 @@ CALLS  %r: i64 = xor %x, %y
         twice = twice.replace(f"yield %e, ${v}a", f"yield %e, ${v}b").replace(f"%e, ${v}a)", f"%e, ${v}b)")
     negatives.append(("a question behind a store asked with it", one.replace("SET", writes_), twice))
 
+    # bytes read that were not: only where they are stated readable
+    bytes_ = """gir 1 ptrbits=64
+extern @c(st) -> (st)
+func @f(%p: ptr, %n: i64, $s) -> (i64, st) {
+  %two: i64 = const 2
+  %one: i64 = const 1
+  %zero: i64 = const 0
+  readable %p, %n
+  %few: i1 = icmp.ult %n, %two
+  if %few {
+    return %two, $s
+  } else {
+    yield
+  }
+  $e = block {
+BODY  }
+  return %zero, $e
+}"""
+    apart_ = bytes_.replace("BODY", """    %a: i8, $1 = load %p, $s align=1
+    %ka: i8 = const 71
+    %ca: i1 = icmp.ne %a, %ka
+    if %ca {
+      exit 1, $1
+    } else {
+      yield
+    }
+    %q: ptr = ptradd %p, %one
+    %b: i8, $2 = load %q, $1 align=1
+    %kb: i8 = const 69
+    %cb: i1 = icmp.ne %b, %kb
+    if %cb {
+      exit 1, $2
+    } else {
+      yield
+    }
+    return %one, $2
+""")
+    at_once = bytes_.replace("BODY", """    %a: i16, $1 = load %p, $s align=1
+    %ka: i16 = const 17735
+    %ca: i1 = icmp.ne %a, %ka
+    if %ca {
+      exit 1, $1
+    } else {
+      yield
+    }
+    return %one, $1
+""")
+    positives.append(("two bytes read at once where they are stated", apart_, at_once))
+    unsaid = "  readable %p, %n\n"
+    called = lambda t: t.replace(unsaid, unsaid + "  $c = call @c($s)\n").replace("return %two, $s", "return %two, $c").replace("load %p, $s", "load %p, $c")
+    for what, change in (("nothing stated", lambda t: t.replace(unsaid, "")), ("fewer stated", lambda t: t.replace(unsaid, "  readable %p, %one\n")),
+                         ("not known to be so many", lambda t: t.replace("ult %n, %two", "ult %n, %one")), ("stated before a call into C", called)):
+        negatives.append((f"two bytes read at once: {what}", change(apart_), change(at_once)))
+    negatives.append(("two bytes read at once: stated by AFTER alone", apart_.replace(unsaid, ""), at_once))
+    negatives.append(("more stated than was", apart_.replace(unsaid, "  readable %p, %one\n"), apart_))
+    positives.append(("a statement left out", apart_, apart_.replace(unsaid, "")))
+    went = lambda t: called(t).replace("call @c($s)", "swapctx %p, %p, $s")
+    negatives.append(("two bytes read at once: stated before others ran", went(apart_), went(at_once)))
+
+    # others run while this waits: what memory they may have changed is read again, what they may see is written before
+    waits = """gir 1 ptrbits=64
+func @f(%m: ptr, %t: ptr, %p: ptr, %x: i64, $s) -> (i64, st) {
+  $1 = store %p, %x, $s align=8
+  $2 = swapctx %m, %t, $1
+  %a: i64, $3 = load %p, $2 align=8
+  return %a, $3
+}"""
+    positives.append(("memory read after others ran", waits, waits.replace("%a", "%b")))
+    negatives.append(("memory taken for what it was before others ran", waits, waits.replace("return %a", "return %x")))
+    negatives.append(("a store put behind others", waits, waits.replace("$1 = store %p, %x, $s align=8\n  $2 = swapctx %m, %t, $1", "$1 = swapctx %m, %t, $s\n  $2 = store %p, %x, $1 align=8")))
+    negatives.append(("others not let run", waits, waits.replace("$2 = swapctx %m, %t, $1", "").replace("$2 align", "$1 align")))
+    negatives.append(("others gone on from elsewhere", waits, waits.replace("swapctx %m, %t", "swapctx %t, %m")))
+
     # what must be shown gets time enough for a busy machine; what must be refused is refused without an answer too
     ample = max(timeout_ms, 60000)
     def places(nodes):
@@ -5909,6 +6128,95 @@ func @f(%d: ptr, %dn: i64, %a: ptr, %an: i64, %n: i64, %k: i64, %from: i64, $s) 
         text = text.replace(old, new) if old else text
         if taken(text.replace("%f9", "%k9").replace("  %z: i64 = const 0\n", "  %z: i64 = const 0\n  %k9: i8 = const 9\n", 1)):
             return f"rounds ahead of a loop accepted with {what}"
+
+    # a byte looked for by lanes ahead of the loop that looks for it
+    looks = """gir 1 ptrbits=64
+trap 1 "past the end" exit=1
+
+func @f(%0: ptr, %1: i64, %2: i64, %3: i64, $4) -> (i64, st) {
+  %5: i64 = const 16
+  %6: i64 = const 0
+  %7: i64 = const 3
+  %8: i64 = const 8
+  %9: i64 = const 1
+  readable %0, %1
+  %10: i1 = icmp.uge %1, %5
+  %11: i64, $12 = if %10 {
+    %13: i64 = sub %1, %5
+    %14: i8 = trunc %3
+    %15: v16xi8 = splat %14
+    %16: i64, $17 = loop (%18: i64 = %2, $19 = $4) {
+      %20: i1 = icmp.ugt %18, %13
+      if %20 {
+        exit 1, %18, $19
+      } else {
+        yield
+      }
+      %21: ptr = ptradd %0, %18
+      %22: v16xi8, $23 = load %21, $19 align=1
+      %24: v16xi8 = vicmp.eq %22, %15
+      %25: v2xi64 = bitcast %24
+      %26: i64 = extract %25 lane=0
+      %27: i64 = extract %25 lane=1
+      %28: i64 = or %26, %27
+      %29: i1 = icmp.ne %28, %6
+      if %29 {
+        %30: i1 = icmp.eq %26, %6
+        %31: i64 = select %30, %27, %26
+        %32: i64 = ctz %31
+        %33: i64 = shr.u %32, %7
+        %34: i64 = select %30, %8, %6
+        %35: i64 = add %18, %34
+        %36: i64 = add %33, %35
+        exit 1, %36, $23
+      } else {
+        yield
+      }
+      %37: i64 = add %18, %5
+      next %37, $23
+    }
+    yield %16, $17
+  } else {
+    yield %2, $4
+  }
+  %38: i64, $39 = loop (%40: i64 = %11, $41 = $12) {
+    %42: i1 = icmp.ult %40, %1
+    if %42 {
+      yield
+    } else {
+      exit 1, %1, $41
+    }
+    %43: ptr = ptradd %0, %40
+    %44: i8, $45 = load %43, $41 align=1
+    %46: i64 = zext %44
+    %47: i1 = icmp.eq %3, %46
+    if %47 {
+      exit 1, %40, $45
+    } else {
+      yield
+    }
+    %48: i64 = add %40, %9
+    next %48, $45
+  }
+  return %38, $39
+}"""
+    for what, old, new in (("the next byte left out", "add %33, %35", "add %33, %8"), ("the last hit, not the first", "ctz %31", "clz %31"),
+                           ("what differs for what is the same", "vicmp.eq", "vicmp.ne"), ("another byte", "trunc %3", "trunc %2"),
+                           ("one byte past the end", "sub %1, %5", "sub %1, %8"), ("fewer than 16 bytes", "icmp.uge %1, %5", "icmp.uge %1, %8"),
+                           ("nothing stated", "  readable %0, %1\n", ""), ("fewer bytes stated", "readable %0, %1", "readable %0, %5"),
+                           ("another row", "ptradd %0, %18", "ptradd %0, %13"), ("steps of 17", "%37: i64 = add %18, %5", "%37: i64 = add %29x, %5"),
+                           ("half of the lanes asked", "%28: i64 = or %26, %27", "%28: i64 = or %26, %26"), ("more alignment", "load %21, $19 align=1", "load %21, $19 align=16")):
+        text = looks.replace(old, new).replace("  %37: i64 = add %29x", "  %29x: i64 = add %18, %9\n      %37: i64 = add %29x")
+        if looks.count(old) != 1:
+            return f"the case {what!r} does not apply"
+        if taken(text):
+            return f"a byte looked for ahead of a loop accepted with {what}"
+    freed = looks.replace("trap 1", "extern @c(st) -> (st)\ntrap 1", 1)
+    for what, text in (("a call into C after it was stated", freed.replace("  %10: i1", "  $c = call @c($4)\n  %10: i1").replace("= $4)", "= $c)").replace("yield %2, $4", "yield %2, $c")),):
+        if taken(text):
+            return f"a byte looked for ahead of a loop accepted with {what}"
+    if taken(looks, max(timeout_ms, 60000)) != 1:
+        return "a byte looked for ahead of a loop not shown"
     return None
 
 

@@ -279,6 +279,43 @@ A fact is about an integer of at most 64 bits. The values are those met going up
 largest back to 0, so `lo=-5 hi=5` means the same read signed or unsigned. The optimiser leaves out the checks
 that facts make needless. `lowend run` stops at a fact that is false; compiled code trusts it.
 
+| | |
+|---|---|
+| `readable` p, n | states that the n bytes at p may be read, from here until a call that may reach C |
+
+n is an `i64` read unsigned; 0 says nothing. The optimiser may then read more of these bytes than the program does: it
+compares several at once, and looks for a byte 16 at a time. It takes them to be there, not to stay as they are, for
+another thread may write them. Do not state it of memory where reading is an action, as in a device. `lowend run`
+stops where the bytes are not all inside one object; compiled code trusts it.
+
+```gir
+gir 1 ptrbits=64
+func @find(%p: ptr, %n: i64, %c: i8, $s) -> (i64, st) export {
+  readable %p, %n
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %zero, $l = $s) {
+    %in: i1 = icmp.ult %i, %n
+    if %in {
+      yield
+    } else {
+      exit 1, %n, $l
+    }
+    %at: ptr = ptradd %p, %i
+    %b: i8, $m = load %at, $l align=1
+    %hit: i1 = icmp.eq %b, %c
+    if %hit {
+      exit 1, %i, $m
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    next %j, $m
+  }
+  return %r, $e
+}
+```
+
 ### Calls
 
 | Operation | |
@@ -286,6 +323,71 @@ that facts make needless. `lowend run` stops at a fact that is false; compiled c
 | `call @f(a, …, $s)` | the results on the left, with their types |
 | `calli %p(a, …, $s)` | through an address, of a function of exactly this type |
 | `calli.c %p(a sext, …, $s)` | the same for a C function, with `sext` `zext` `byval @S` `sret @R` after arguments as in `extern` |
+
+### Stacks
+
+| Operation | |
+|---|---|
+| `newctx %place, %stack, %size, %fn, %arg, $s` | makes a place from which `%fn(%arg)` starts, on the `%size` bytes at `%stack` |
+| `swapctx %from, %to, $s` | keeps this place in `%from` and goes on from the one in `%to` |
+
+Tasks that take turns on one thread each have a stack; these two operations start them and go from one to another.
+A place is 64 bytes at a multiple of 16, whose contents are lowend's own: do not read, write or copy them. The
+program goes on after a `swapctx` when another one goes to the place it kept. That uses the place up; to come back
+again it has to be kept again. To leave a task for good, go on from elsewhere and never return to its place.
+
+```gir
+gir 1 ptrbits=64
+
+; b: the asker's place, then at 64 the task's, at 128 a number
+func @count(%b: ptr, $s) -> (st) cabi {
+  %k64: i64 = const 64
+  %k128: i64 = const 128
+  %one: i64 = const 1
+  %me: ptr = ptradd %b, %k64
+  %at: ptr = ptradd %b, %k128
+  $e = loop (%i: i64 = %one, $l = $s) {
+    $1 = store %at, %i, $l align=8
+    $2 = swapctx %me, %b, $1
+    %j: i64 = add %i, %one
+    next %j, $2
+  }
+  return $e
+}
+
+func @third($s) -> (i64, st) {
+  %b: ptr, $1 = slot $s size=144 align=16
+  %stack: ptr, $2 = slot $1 size=16384 align=16
+  %size: i64 = const 16384
+  %k64: i64 = const 64
+  %k128: i64 = const 128
+  %task: ptr = ptradd %b, %k64
+  %at: ptr = ptradd %b, %k128
+  %fn: ptr = symaddr @count
+  $3 = newctx %task, %stack, %size, %fn, %b, $2
+  $4 = swapctx %b, %task, $3
+  $5 = swapctx %b, %task, $4
+  $6 = swapctx %b, %task, $5
+  %n: i64, $7 = load %at, $6 align=8
+  return %n, $7
+}
+```
+
+- `%fn` is a function `(ptr, st) -> (st)` that follows the C convention (`cabi`, `export` or `extern`), and must not
+  return: compiled code dies there.
+- The stack is the program's to provide and to free; at least 1024 bytes, and as much more as what runs on it needs (C
+  functions such as `printf` take tens of kilobytes). Below it, a page that cannot be written is the only guard against
+  running over; frames larger than a page touch each page, so they do not jump it.
+- `newctx` on a stack that was in use ends what ran there. It must not be the stack in use now.
+- Kept over a `swapctx` is what a C function gives back. Not kept are the signal mask and how floats are rounded: a
+  C function that changes them in one task changes them for all.
+- Another thread may go on from a place, one at a time. C code that holds the address of a thread's variable over a
+  switch does not expect that.
+- To the optimiser both are calls of C: other tasks may have changed any memory they can reach, and `readable` ends.
+
+`lowend run` runs them, and stops at a place that was never kept, was used already, or whose stack is gone. Compiled
+code does not check. The routines come with the module, so no library is needed; on Windows they also tell the system
+which stack is in use.
 
 ### Lanes
 

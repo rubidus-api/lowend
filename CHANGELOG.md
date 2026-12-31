@@ -7,6 +7,21 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+Text is compared and searched many bytes at a time, and tasks change stacks without the C library.
+
+### Added
+- `.gir`: `readable %p, %n` states that n bytes may be read from here until a call that may reach C. lowend then compares with
+  constants 8, 4 or 2 bytes at a time (`words`), and looks for a byte 16 at a time (`seek`): with it added to what Lowent writes,
+  `http` takes 14% less time.
+- `.gir`: `newctx` and `swapctx` start a function on a stack of its own and change from one stack to another, without the C
+  library and on all three targets. A switch takes about 4 ns on x86-64, `swapcontext` of glibc about 800; musl and Windows
+  have no such function. `lowend run` runs them and stops at a place used wrongly.
+
+### Changed
+- `order` knows that `a` and `b` are k apart where `a - b == k` was found true, and removes checks that follow from it.
+
 ## [0.3.0] - 2026-12-31
 
 Compiling takes a third of the time, functions that need no frame have none, and `.gir` says a place once.

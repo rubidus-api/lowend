@@ -3403,7 +3403,9 @@ int main(int argc, char **argv) {
     for (unsigned op = 0; op < G_OP_COUNT; op++) {
         const char *why = l_x64_unlowered(op);
         bool lanes = op >= G_VICMP && op <= G_SHUFFLE; /* run with --only tests/golden/lanes.gir */
-        bool fine = why ? expected_reason(why) : covered[op] || lanes != only;
+        /* the routines of these two are text, which the simulator does not run: tests/context_test.sh does */
+        const bool text = op == G_NEWCTX || op == G_SWAPCTX;
+        bool fine = text ? !why : why ? expected_reason(why) : covered[op] || lanes != only;
         CHECK(fine);
         if (!fine)
             fprintf(stderr, "lower_test: '%s' is %s\n", g_op_name((g_op)op), why ? "left out without a known reason" : "lowered but never run");

@@ -1,0 +1,99 @@
+; Functions of C and of G-IR on stacks of their own, for tests/context_test.sh with tests/rt/rt_context.c.
+; A block: 0 the place of who asked, 64 the place of the task, 128 a number to it, 136 a number from it.
+gir 1 ptrbits=64
+trap 7 "a task gave up" exit=77
+extern @c_task(ptr, st) -> (st)
+extern @c_say(i64, st) -> (st)
+
+; C goes on from another place by this.
+func @go_on(%from: ptr, %to: ptr, $s) -> (st) export {
+  $1 = swapctx %from, %to, $s
+  return $1
+}
+
+func @ask(%b: ptr, %n: i64, $s) -> (i64, st) {
+  %k64: i64 = const 64
+  %k128: i64 = const 128
+  %k136: i64 = const 136
+  %in: ptr = ptradd %b, %k128
+  %out: ptr = ptradd %b, %k136
+  %its: ptr = ptradd %b, %k64
+  $1 = store %in, %n, $s align=8
+  $2 = swapctx %b, %its, $1
+  %r: i64, $3 = load %out, $2 align=8
+  return %r, $3
+}
+
+; A frame of several pages, from a task: the sum of its first and last bytes, then a trap for 13.
+func @deep(%n: i64, $s) -> (i64, st) {
+  %t: ptr, $1 = slot $s size=20000 align=16
+  %last: i64 = const 19992
+  %k13: i64 = const 13
+  %e: ptr = ptradd %t, %last
+  $2 = store %t, %n, $1 align=8
+  $3 = store %e, %n, $2 align=8
+  $4 = call @c_say(%n, $3)
+  %a: i64, $5 = load %t, $4 align=8
+  %b: i64, $6 = load %e, $5 align=8
+  %r: i64 = add %a, %b
+  %bad: i1 = icmp.eq %n, %k13
+  $7 = trapif %bad, $6 code=7
+  return %r, $7
+}
+
+func @g_task(%b: ptr, $s) -> (st) cabi {
+  %k64: i64 = const 64
+  %k128: i64 = const 128
+  %k136: i64 = const 136
+  %in: ptr = ptradd %b, %k128
+  %out: ptr = ptradd %b, %k136
+  %its: ptr = ptradd %b, %k64
+  $e = loop ($l = $s) {
+    %n: i64, $1 = load %in, $l align=8
+    %r: i64, $2 = call @deep(%n, $1)
+    $3 = store %out, %r, $2 align=8
+    $4 = swapctx %its, %b, $3
+    next $4
+  }
+  return $e
+}
+
+func @drive(%n: i64, $s) -> (i64, st) {
+  %b1: ptr, $1 = slot $s size=144 align=16
+  %b2: ptr, $2 = slot $1 size=144 align=16
+  %b3: ptr, $2b = slot $2 size=144 align=16
+  %s1: ptr, $3 = slot $2b size=81920 align=16
+  %s2: ptr, $3b = slot $3 size=81920 align=16
+  %s3: ptr, $4 = slot $3b size=81920 align=16
+  %size: i64 = const 81913
+  %k100: i64 = const 100
+  %k64: i64 = const 64
+  %one: i64 = const 1
+  %zero: i64 = const 0
+  %p1: ptr = ptradd %b1, %k64
+  %p2: ptr = ptradd %b2, %k64
+  %p3: ptr = ptradd %b3, %k64
+  %c: ptr = symaddr @c_task
+  %g: ptr = symaddr @g_task
+  $5 = newctx %p1, %s1, %size, %c, %b1, $4
+  $5b = newctx %p3, %s3, %size, %c, %b3, $5
+  $6 = newctx %p2, %s2, %size, %g, %b2, $5b
+  %h: i64, $e = loop (%i: i64 = %zero, %acc: i64 = %one, $l = $6) {
+    %done: i1 = icmp.ugt %i, %n
+    if %done {
+      exit 1, %acc, $l
+    } else {
+      yield
+    }
+    %x: i64, $7 = call @ask(%b1, %i, $l)
+    %i3: i64 = add %i, %k100
+    %w: i64, $7b = call @ask(%b3, %i3, $7)
+    %y: i64, $8 = call @ask(%b2, %i, $7b)
+    %sx: i64 = add %x, %w
+    %s: i64 = add %sx, %y
+    %t: i64 = add %acc, %s
+    %j: i64 = add %i, %one
+    next %j, %t, $8
+  }
+  return %h, $e
+}

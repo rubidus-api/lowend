@@ -41,6 +41,7 @@ typedef struct {
     uint64_t rng;
     g_err err;
     unsigned max_stmts, max_depth, depth, max_params, max_results;
+    bool swaps;
     bool ints_only; /* integers up to 64 bits, no floats, no atomics */
     bool no_wide;   /* no i128 (floats and atomics stay) */
     bool lanes, last, head; /* lanes among the numbers; the module's last function,
@@ -540,6 +541,13 @@ static void s_mem(gen *g) {
         s_slot(g);
         return;
     }
+    if (g->swaps && chance(g, 25)) { /* what the place holds is nobody's to read: a slot for it alone */
+        g_val p;
+        TRY(g_b_slot(&g->b, 64, 16, g->st, &p, &g->st));
+        TRY(g_b_swapctx(&g->b, p, p, g->st, &g->st));
+        count(g, G_SLOT, false);
+        count(g, G_SWAPCTX, false);
+    }
     uint32_t k = below(g, g->nslots);
     uint64_t size = g->slots[k].size;
     uint32_t which = below(g, 10);
@@ -591,6 +599,11 @@ static void s_mem(gen *g) {
             count(g, G_MEMCPY, false);
         }
         g->st = g_node_result(g->m, node, 0);
+    } else if (which == 8 && chance(g, 40)) { /* some bytes of a place, which are there */
+        const uint64_t off = below(g, (uint32_t)size + 1);
+        const g_val p = at(g, k, off);
+        TRY(g_b_readable(&g->b, p, iconst(g, G_TY_I64, below(g, (uint32_t)(size - off) + 1))));
+        count(g, G_READABLE, false);
     } else if (g->ints_only) {
         return;
     } else { /* atomics on i8 .. i64 at their own alignment */
@@ -1010,6 +1023,7 @@ g_err g_gen_mod(g_mod *m, uint64_t seed, const g_gen_opts *opts, g_gen_stats *st
     g->max_results = o.max_results ? o.max_results : RES_DEFAULT;
     g->ints_only = o.ints_only != 0;
     g->no_wide = o.floats != 0 && !g->ints_only;
+    g->swaps = o.swaps != 0;
     g->lanes = o.lanes != 0 && !g->ints_only;
     g->pint = pb == 64 ? G_TY_I64 : G_TY_I32;
     uint32_t nf = 1 + below(g, o.max_funcs ? o.max_funcs : 4);

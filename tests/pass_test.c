@@ -527,6 +527,7 @@ static void test_shapes_and_invariance(void) {
 }
 
 static void test_fuzz_and_golden(const char *examples_path) {
+    uint32_t swaps = 0;
     if (examples_path) {
         FILE *f = fopen(examples_path, "rb");
         CHECK(f != nullptr);
@@ -553,6 +554,22 @@ static void test_fuzz_and_golden(const char *examples_path) {
             g_mod_free(&orig); g_mod_free(&m1); g_mod_free(&m2);
         }
     }
+
+    for (uint64_t seed = 1; seed <= 60; seed++) { /* with places */
+        const g_gen_opts opts = {.max_funcs = 3, .max_stmts = 8, .max_depth = 3, .swaps = 1};
+        g_gen_stats made;
+        g_mod orig, m;
+        if (g_gen_mod(&orig, seed, &opts, &made) != G_OK) { CHECK(false); break; }
+        char *src = print_mod_str(&orig, nullptr);
+        CHECK(src != nullptr && load_text(&m, src));
+        g_pass_stats st;
+        run_opt_default(&m, &st);
+        CHECK(same_runs(&orig, &m, seed));
+        swaps += made.ops[G_SWAPCTX];
+        free(src);
+        g_mod_free(&orig); g_mod_free(&m);
+    }
+    CHECK(swaps > 60);
 
     for (uint64_t seed = 1; seed <= 280; seed++) { /* the last 80 with 128-bit lanes */
         g_mod orig, m1, m2;
@@ -2033,6 +2050,147 @@ static void test_lanes(void) {
 #undef GO
 }
 
+/* The pass "seek" alone. Each loop goes from %from up to %n over bytes at %p and %q, which end where their slots end, so
+ * that a byte read past what is stated stops the run. `way`: S looks 16 at a time, - left alone. */
+static void test_seek(void) {
+#define TOP "%in: i1 = icmp.ult %i, %n\nif %in {\nyield\n} else {\nexit 1, %n, $l\n}\n"
+#define READ(v, row, st) "%p" v ": ptr = ptradd " row ", %i\n%" v ": i8, $" v " = load %p" v ", " st " align=1\n%" v "6: i64 = zext %" v "\n"
+#define ASK(c, r, st) "if " c " {\nexit 1, " r ", " st "\n} else {\nyield\n}\n"
+#define GO(st) "%j: i64 = add %i, %one\nnext %j, " st "\n"
+#define BOTH "readable %p, %n\nreadable %q, %n\n"
+    static const struct { const char *what, *said, *body, *c; char way; } t[] = {
+        {"a byte", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'S'},
+        {"a number given", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %c, %u6\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'S'},
+        {"a number that is no byte", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %c\n" ASK("%h", "%i", "$u") GO("$u"), "290", 'S'},
+        {"going on where it differs", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.ne %u6, %c\nif %h {\nyield\n} else {\nexit 1, %i, $u\n}\n" GO("$u"), "34", 'S'},
+        {"one of two bytes", BOTH, TOP READ("u", "%p", "$l") "%h1: i1 = icmp.eq %u6, %c\n%h2: i1 = icmp.eq %u6, %k77\n%h: i1 = or %h1, %h2\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'S'},
+        {"two bytes, one after the other", BOTH, TOP READ("u", "%p", "$l") "%h1: i1 = icmp.eq %u6, %k77\n" ASK("%h1", "%one", "$u") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'S'},
+        {"a byte in both rows", BOTH, TOP READ("u", "%p", "$l") READ("v", "%q", "$u") "%h1: i1 = icmp.eq %u6, %k34\n%h2: i1 = icmp.eq %v6, %k34\n%h: i1 = and %h1, %h2\n" ASK("%h", "%i", "$v") GO("$v"), "34", 'S'},
+        {"where two rows differ", BOTH, TOP READ("u", "%p", "$l") READ("v", "%q", "$u") "%h: i1 = icmp.ne %u6, %v6\n" ASK("%h", "%i", "$v") GO("$v"), "34", 'S'},
+        {"one byte further on", "%w: i1 = icmp.ugt %n, %k64\n$w = trapif %w, $s code=1\nreadable %p, %k65\n", TOP "%i1: i64 = add %i, %one\n%pu: ptr = ptradd %p, %i1\n%u: i8, $u = load %pu, $l align=1\n%h: i1 = icmp.eq %u, %b34\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'S'},
+        {"one byte further on than stated", "readable %p, %n\n", TOP "%i1: i64 = add %i, %one\n%pu: ptr = ptradd %p, %i1\n%u: i8, $u = load %pu, $l align=1\n%h: i1 = icmp.eq %u, %b34\n" ASK("%h", "%i", "$u") GO("$u"), "34", '-'},
+        {"nothing stated", "", TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") GO("$u"), "34", '-'},
+        {"one row stated of two", "readable %p, %n\n", TOP READ("u", "%p", "$l") READ("v", "%q", "$u") "%h: i1 = icmp.ne %u6, %v6\n" ASK("%h", "%i", "$v") GO("$v"), "34", '-'},
+        {"fewer bytes stated", "%few: i64 = shr.u %n, %one\nreadable %p, %few\n", TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") GO("$u"), "34", '-'},
+        {"stated before a call into C", BOTH "$w = call @c($s)\n", TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'x'},
+        {"stated before going to another place", BOTH "$w = swapctx %p, %q, $s\n", TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'x'},
+        {"a call into C in the loop", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") "$w1 = call @c($u)\n" GO("$w1"), "34", 'x'},
+        {"a run of one byte", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.ne %u6, %one\n" ASK("%h", "%i", "$u") GO("$u"), "34", '-'},
+        {"a byte above", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.ugt %u6, %k19\n" ASK("%h", "%i", "$u") GO("$u"), "34", '-'},
+        {"every other byte", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") "%j: i64 = add %i, %two\nnext %j, $u\n", "34", '-'},
+        {"volatile", BOTH, TOP "%pu: ptr = ptradd %p, %i\n%u: i8, $u = load %pu, $l align=1 volatile\n%h: i1 = icmp.eq %u, %b34\n" ASK("%h", "%i", "$u") GO("$u"), "34", '-'},
+        {"what it passes written", BOTH, TOP READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") "$w1 = store %pu, %b34, $u align=1\n" GO("$w1"), "34", '-'},
+        {"up to and with n", "readable %p, %n\n", "%in: i1 = icmp.ule %i, %n\nif %in {\nyield\n} else {\nexit 1, %n, $l\n}\n" READ("u", "%p", "$l") "%h: i1 = icmp.eq %u6, %k34\n" ASK("%h", "%i", "$u") GO("$u"), "34", 'x'},
+    };
+#undef TOP
+#undef READ
+#undef ASK
+#undef GO
+#undef BOTH
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        const bool far = strstr(t[k].what, "further on") != nullptr;
+        char text[4096];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\ntrap 1 \"one\" exit=9\nextern @c(st) -> (st)\n"
+                 "func @f(%%p: ptr, %%q: ptr, %%n: i64, %%c: i64, %%from: i64, $s) -> (i64, st) {\n%%one: i64 = const 1\n%%two: i64 = const 2\n%%k19: i64 = const 19\n%%k34: i64 = const 34\n%%k64: i64 = const 64\n"
+                 "%%k65: i64 = const 65\n%%k77: i64 = const 77\n%%b34: i8 = const 34\n%s%%r: i64, $e = loop (%%i: i64 = %%from, $l = %s) {\n%s}\nreturn %%r, $e\n}\n"
+                 /* n bytes of 1, but for the one at `at` and the one 3 after it, which are 34; the other row is all 1 */
+                 "func @t(%%n: i64, %%at: i64, $s) -> (i64, st) {\n%%o: ptr, $a = slot $s size=128 align=16\n%%o2: ptr, $b = slot $a size=128 align=16\n%%z: i64 = const 0\n%%one: i64 = const 1\n%%k3: i64 = const 3\n"
+                 "%%b1: i8 = const 1\n%%b34: i8 = const 34\n%%k128: i64 = const 128\n%%c: i64 = const %s\n%%k65: i64 = const 65\n$b1 = memset %%o, %%b1, %%k128, $b\n$b2 = memset %%o2, %%b1, %%k128, $b1\n"
+                 "%%room: i64 = sub %%k128, %s\n%%p: ptr = ptradd %%o, %%room\n%%q: ptr = ptradd %%o2, %%room\n%%at3: i64 = add %%at, %%k3\n"
+                 "%%in: i1 = icmp.ult %%at, %%n\n$d = if %%in {\n%%x: ptr = ptradd %%p, %%at\n$x = store %%x, %%b34, $b2 align=1\nyield $x\n} else {\nyield $b2\n}\n"
+                 "%%in3: i1 = icmp.ult %%at3, %%n\n$g = if %%in3 {\n%%y: ptr = ptradd %%p, %%at3\n$y = store %%y, %%b34, $d align=1\nyield $y\n} else {\nyield $d\n}\n"
+                 "%%r0: i64, $h = call @f(%%p, %%q, %%n, %%c, %%z, $g)\n%%from: i64 = shr.u %%n, %%k3\n%%r1: i64, $i = call @f(%%p, %%q, %%n, %%c, %%from, $h)\n"
+                 "%%m: i64 = mul %%r0, %%k128\n%%r: i64 = add %%m, %%r1\nreturn %%r, $i\n}\n",
+                 t[k].said, strstr(t[k].said, "$w = ") ? "$w" : "$s", t[k].body, t[k].c, far && t[k].way == 'S' ? "%k65" : far ? "%k128" : "%n");
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: seek: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"seek", false, g_pass_seek, G_PASS_ASIDE}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        for (int again = 0; again < 2; again++) CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        const uint32_t loops = op_in(&m, "f", G_LOOP);
+        if (loops != (t[k].way == 'S' ? 2u : 1u)) fprintf(stderr, "pass_test: seek: %s: %u loops\n", t[k].what, loops);
+        CHECK(loops == (t[k].way == 'S' ? 2u : 1u));
+        for (uint64_t n = 0; n <= 50 && t[k].way != 'x'; n += n < 36 ? 1 : 7)
+            for (uint64_t at = 0; at <= n; at += at < 18 ? 1 : 5) {
+                const uint64_t want = ending(&orig, "t", n, at), got = ending(&m, "t", n, at);
+                if (got != want) fprintf(stderr, "pass_test: seek: %s: at %llu of %llu: %llx, want %llx\n", t[k].what, (unsigned long long)at, (unsigned long long)n, (unsigned long long)got, (unsigned long long)want);
+                CHECK(got == want && want != ~0ull);
+            }
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
+/* The pass "words" alone: `bytes` bytes from %p + %at on, compared one by one with numbers where %at + `asked` <= %n.
+ * The row ends where its slot ends. `loads`: how many there are after it. */
+static void test_words(void) {
+    enum { PLAIN, UNSAID, CALLS, MIDDLE, USED, AGAIN, LATER, OTHER_END, LAST_CALL, ROUNDS };
+    static const struct { const char *what; unsigned bytes, asked, loads; int how; } t[] = {
+        {"two bytes", 2, 2, 1, PLAIN},          {"three", 3, 3, 2, PLAIN},         {"four", 4, 4, 1, PLAIN},
+        {"seven", 7, 7, 3, PLAIN},              {"eight", 8, 8, 1, PLAIN},         {"nine", 9, 9, 2, PLAIN},
+        {"fifteen", 15, 15, 4, PLAIN},          {"one", 1, 1, 1, PLAIN},           {"four, more of them there", 4, 6, 1, PLAIN},
+        {"four, three known to be there", 4, 3, 3, PLAIN},                         {"four, nothing stated", 4, 4, 4, UNSAID},
+        {"four, stated before a call into C", 4, 4, 4, CALLS},                     {"four, a store in the middle", 4, 4, 2, MIDDLE},
+        {"four, one asked for again", 4, 4, 3, USED},                              {"four, the last leaves elsewhere", 4, 4, 3, OTHER_END},
+        {"four, a call into C behind them", 4, 4, 1, LAST_CALL},                   {"four, one widened twice", 4, 4, 3, AGAIN},
+        {"four, one used again behind them", 4, 4, 3, LATER},
+        {"four, in a loop that calls C", 4, 4, 4, ROUNDS},
+    };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        const bool runs = t[k].how != CALLS && t[k].how != LAST_CALL && t[k].how != ROUNDS;
+        char text[8192];
+        size_t n = (size_t)snprintf(text, sizeof text,
+            "gir 1 ptrbits=64\ntrap 1 \"one\" exit=9\nextern @c(st) -> (st)\nfunc @f(%%p: ptr, %%n: i64, %%at: i64, $s) -> (i64, st) {\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%two: i64 = const 2\n%%need: i64 = const %u\n%s"
+            "%%end: i64, %%o: i1 = addo.u %%at, %%need\n%%far: i1 = icmp.ugt %%end, %%n\n%%no: i1 = or %%o, %%far\nif %%no {\nreturn %%two, $s\n} else {\nyield\n}\n%s%%q: ptr = ptradd %%p, %%at\n%%r: i64, $e = %s {\n%%r1: i64, $e1 = block {\n",
+            t[k].asked, t[k].how == UNSAID ? "" : "readable %p, %n\n", t[k].how == CALLS ? "$s0 = call @c($s)\n" : t[k].how == ROUNDS ? "" : "$s0 = block {\nyield $s\n}\n", t[k].how == ROUNDS ? "loop ($s0 = $s)" : "block");
+        for (unsigned b = 0; b < t[k].bytes; b++) {
+            const bool put = t[k].how == MIDDLE && b == 2;
+            char from[16];
+            snprintf(from, sizeof from, put ? "$put" : "$s%u", b);
+            n += (size_t)snprintf(text + n, sizeof text - n, "%s%%o%u: i64 = const %u\n%%q%u: ptr = ptradd %%q, %%o%u\n%%b%u: i8, $s%u = load %%q%u, %s align=1\n",
+                                  put ? "%pv: i8 = const 200\n$put = store %q, %pv, $s2 align=1\n" : "", b, b, b, b, b, b + 1, b, from);
+            if (t[k].how == AGAIN && b == 0) n += (size_t)snprintf(text + n, sizeof text - n, "%%again: i64 = zext %%b0\n");
+            const char *const later = t[k].how == LATER && b == 0 ? "%later: i64 = zext %b0\n" : ""; /* after the question */
+            n += (size_t)snprintf(text + n, sizeof text - n, "%%w%u: i64 = zext %%b%u\n%%k%u: i64 = const %u\n%%c%u: i1 = icmp.ne %%w%u, %%k%u\n%sif %%c%u {\nexit %u, %s, $s%u\n} else {\nyield\n}\n",
+                                  b, b, b, 200 + b, b, b, b, later, b, t[k].how == OTHER_END && b + 1 == t[k].bytes ? 2u : 1u, t[k].how == USED && b == 0 ? "%w0" : t[k].how == AGAIN && b == 0 ? "%again" : "%zero", b + 1);
+        }
+        char last[16];
+        snprintf(last, sizeof last, "$s%u", t[k].bytes);
+        if (t[k].how == LAST_CALL) n += (size_t)snprintf(text + n, sizeof text - n, "$end = call @c(%s)\n", last), snprintf(last, sizeof last, "$end");
+        n += (size_t)snprintf(text + n, sizeof text - n, "exit 1, %s, %s\n}\n%%r2: i64 = add %%r1, %%two\n%s}\nreturn %%r, $e\n}\n"
+            "func @t(%%n: i64, %%bad: i64, $s) -> (i64, st) {\n%%o: ptr, $a = slot $s size=64 align=16\n%%z: i64 = const 0\n%%one: i64 = const 1\n%%two: i64 = const 2\n%%k64: i64 = const 64\n%%k200: i64 = const 200\n%%b7: i8 = const 7\n"
+            "%%room: i64 = sub %%k64, %%n\n%%p: ptr = ptradd %%o, %%room\n"
+            "$b = loop (%%i: i64 = %%two, $l = $a) {\n%%in: i1 = icmp.ult %%i, %%n\nif %%in {\nyield\n} else {\nexit 1, $l\n}\n%%x: ptr = ptradd %%p, %%i\n%%d: i64 = sub %%i, %%two\n%%v: i64 = add %%k200, %%d\n%%v8: i8 = trunc %%v\n%%h: i1 = icmp.eq %%d, %%bad\n%%y: i8 = select %%h, %%b7, %%v8\n"
+            "$m = store %%x, %%y, $l align=1\n%%j: i64 = add %%i, %%one\nnext %%j, $m\n}\n%%r: i64, $e = call @f(%%p, %%n, %%two, $b)\nreturn %%r, $e\n}\n", t[k].how == LATER ? "%later" : "%one", last,
+            t[k].how == ROUNDS ? "%go: i1 = icmp.eq %r1, %one\nif %go {\nexit 1, %r2, $e1\n} else {\nyield\n}\n$nx = call @c($e1)\nnext $nx\n" : "yield %r2, $e1\n");
+        CHECK(n < sizeof text);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: words: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"words", false, g_pass_words, G_PASS_ASIDE}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        const uint32_t loads = op_in(&m, "f", G_LOAD);
+        if (loads != t[k].loads) fprintf(stderr, "pass_test: words: %s: %u loads, want %u\n", t[k].what, loads, t[k].loads);
+        CHECK(loads == t[k].loads);
+        for (uint64_t len = 0; len <= 20 && runs; len++)
+            for (uint64_t bad = 0; bad <= t[k].bytes; bad++) {
+                if (t[k].asked < t[k].bytes && len >= 2 + t[k].asked && len < 2 + t[k].bytes) continue; /* reads past the row by itself */
+                const uint64_t want = ending(&orig, "t", len, bad), got = ending(&m, "t", len, bad);
+                if (got != want) fprintf(stderr, "pass_test: words: %s: %llu bytes, wrong at %llu: %llx, want %llx\n", t[k].what, (unsigned long long)len, (unsigned long long)bad, (unsigned long long)got, (unsigned long long)want);
+                CHECK(got == want && want != ~0ull);
+            }
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
 /* The pass "aegraph" on operations that tell of their overflow: how many are left. */
 static void test_overflow(void) {
 #define ASK(o) "%q" o ": i64 = zext %" o "\n"
@@ -2336,6 +2494,8 @@ int main(int argc, char **argv) {
     test_loads();
     test_fill();
     test_lanes();
+    test_seek();
+    test_words();
     test_inline_once();
     test_inline_self();
     test_late();

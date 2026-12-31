@@ -1,0 +1,265 @@
+gir 1 ptrbits=64
+
+func @ask(%0: ptr, %1: i64, $2) -> (i64, st) {
+  %3: i64 = const 64
+  %4: i64 = const 128
+  %5: i64 = const 136
+  %6: ptr = ptradd %0, %4
+  %7: ptr = ptradd %0, %5
+  %8: ptr = ptradd %0, %3
+  $9 = store %6, %1, $2 align=8
+  $10 = swapctx %0, %8, $9
+  %11: i64, $12 = load %7, $10 align=8
+  return %11, $12
+}
+
+func @task(%0: ptr, $1) -> (st) cabi {
+  %2: i64 = const 64
+  %3: i64 = const 128
+  %4: i64 = const 136
+  %5: ptr = ptradd %0, %3
+  %6: ptr = ptradd %0, %4
+  %7: ptr = ptradd %0, %2
+  %8: ptr, $9 = slot $1 size=16 align=16
+  %10: i64, $11 = load %5, $9 align=8
+  %12: i64 = const 3
+  %13: i64 = mul %10, %12
+  %14: i64 = const 10
+  %15: i64 = mul %10, %14
+  %16: i64 = const 31
+  %17: i64 = mul %10, %16
+  %18: i64 = const 66
+  %19: i64 = mul %10, %18
+  %20: i64 = const 115
+  %21: i64 = mul %10, %20
+  %22: i64 = const 178
+  %23: i64 = mul %10, %22
+  %24: i64 = const 255
+  %25: i64 = mul %10, %24
+  %26: i64 = const 346
+  %27: i64 = mul %10, %26
+  %28: i64 = const 451
+  %29: i64 = mul %10, %28
+  %30: i64 = const 570
+  %31: i64 = mul %10, %30
+  %32: i64 = const 703
+  %33: i64 = mul %10, %32
+  %34: i64 = const 850
+  %35: i64 = mul %10, %34
+  %36: i64 = const 1011
+  %37: i64 = mul %10, %36
+  %38: i64 = const 1186
+  %39: i64 = mul %10, %38
+  %40: f64 = itof.s %13
+  %41: f64 = itof.s %15
+  %42: f64 = itof.s %17
+  %43: f64 = itof.s %19
+  %44: f64 = itof.s %21
+  %45: f64 = itof.s %23
+  %46: f64 = itof.s %25
+  %47: f64 = itof.s %27
+  %48: f64 = itof.s %29
+  %49: f64 = itof.s %31
+  $50 = store %8, %10, $11 align=8
+  $51 = loop (%52: i64 = %10, $53 = $50) {
+    %54: i64 = xor %52, %13
+    %55: i64 = mul %54, %14
+    %56: i64 = xor %55, %15
+    %57: i64 = mul %56, %14
+    %58: i64 = xor %57, %17
+    %59: i64 = mul %58, %14
+    %60: i64 = xor %59, %19
+    %61: i64 = mul %60, %14
+    %62: i64 = xor %61, %21
+    %63: i64 = mul %62, %14
+    %64: i64 = xor %63, %23
+    %65: i64 = mul %64, %14
+    %66: i64 = xor %65, %25
+    %67: i64 = mul %66, %14
+    %68: i64 = xor %67, %27
+    %69: i64 = mul %68, %14
+    %70: i64 = xor %69, %29
+    %71: i64 = mul %70, %14
+    %72: i64 = xor %71, %31
+    %73: i64 = mul %72, %14
+    %74: i64 = xor %73, %33
+    %75: i64 = mul %74, %14
+    %76: i64 = xor %75, %35
+    %77: i64 = mul %76, %14
+    %78: i64 = xor %77, %37
+    %79: i64 = mul %78, %14
+    %80: i64 = xor %79, %39
+    %81: i64 = mul %80, %14
+    %82: f64 = fadd %40, %41
+    %83: f64 = fadd %82, %42
+    %84: f64 = fadd %83, %43
+    %85: f64 = fadd %84, %44
+    %86: f64 = fadd %85, %45
+    %87: f64 = fadd %86, %46
+    %88: f64 = fadd %87, %47
+    %89: f64 = fadd %88, %48
+    %90: f64 = fadd %89, %49
+    %91: i64 = bitcast %90
+    %92: i64 = xor %81, %91
+    %93: i64, $94 = load %8, $53 align=8
+    %95: i64 = add %93, %92
+    $96 = store %8, %95, $94 align=8
+    $97 = store %6, %95, $96 align=8
+    $98 = swapctx %7, %0, $97
+    %99: i64, $100 = load %5, $98 align=8
+    %101: i64 = add %99, %95
+    next %101, $100
+  }
+  return $51
+}
+
+func @turns(%0: i64, $1) -> (i64, st) {
+  %2: ptr, $3 = slot $1 size=144 align=16
+  %4: ptr, $5 = slot $3 size=144 align=16
+  %6: ptr, $7 = slot $5 size=32768 align=8
+  %8: ptr, $9 = slot $7 size=32768 align=8
+  %10: i64 = const 32761
+  %11: i64 = const 7
+  %12: i64 = const 1
+  %13: i64 = const 0
+  %14: i64 = const 64
+  %15: ptr = ptradd %8, %11
+  %16: ptr = symaddr @task
+  %17: ptr = ptradd %2, %14
+  %18: ptr = ptradd %4, %14
+  $19 = newctx %17, %6, %10, %16, %2, $9
+  $20 = newctx %18, %15, %10, %16, %4, $19
+  %21: i64 = const 3
+  %22: i64 = mul %0, %21
+  %23: i64 = const 10
+  %24: i64 = mul %0, %23
+  %25: i64 = const 31
+  %26: i64 = mul %0, %25
+  %27: i64 = const 66
+  %28: i64 = mul %0, %27
+  %29: i64 = const 115
+  %30: i64 = mul %0, %29
+  %31: i64 = const 178
+  %32: i64 = mul %0, %31
+  %33: i64 = const 255
+  %34: i64 = mul %0, %33
+  %35: i64 = const 346
+  %36: i64 = mul %0, %35
+  %37: i64 = const 451
+  %38: i64 = mul %0, %37
+  %39: i64 = const 570
+  %40: i64 = mul %0, %39
+  %41: i64 = const 703
+  %42: i64 = mul %0, %41
+  %43: i64 = const 850
+  %44: i64 = mul %0, %43
+  %45: i64 = const 1011
+  %46: i64 = mul %0, %45
+  %47: i64 = const 1186
+  %48: i64 = mul %0, %47
+  %49: f64 = itof.s %22
+  %50: f64 = itof.s %24
+  %51: f64 = itof.s %26
+  %52: f64 = itof.s %28
+  %53: f64 = itof.s %30
+  %54: f64 = itof.s %32
+  %55: f64 = itof.s %34
+  %56: f64 = itof.s %36
+  %57: f64 = itof.s %38
+  %58: f64 = itof.s %40
+  %59: i64, $60 = loop (%61: i64 = %13, %62: i64 = %0, $63 = $20) {
+    %64: i1 = icmp.uge %61, %0
+    if %64 {
+      exit 1, %62, $63
+    } else {
+      yield
+    }
+    %65: i64, $66 = call @ask(%2, %62, $63)
+    %67: i64, $68 = call @ask(%4, %65, $66)
+    %69: i64 = xor %67, %22
+    %70: i64 = mul %69, %23
+    %71: i64 = xor %70, %24
+    %72: i64 = mul %71, %23
+    %73: i64 = xor %72, %26
+    %74: i64 = mul %73, %23
+    %75: i64 = xor %74, %28
+    %76: i64 = mul %75, %23
+    %77: i64 = xor %76, %30
+    %78: i64 = mul %77, %23
+    %79: i64 = xor %78, %32
+    %80: i64 = mul %79, %23
+    %81: i64 = xor %80, %34
+    %82: i64 = mul %81, %23
+    %83: i64 = xor %82, %36
+    %84: i64 = mul %83, %23
+    %85: i64 = xor %84, %38
+    %86: i64 = mul %85, %23
+    %87: i64 = xor %86, %40
+    %88: i64 = mul %87, %23
+    %89: i64 = xor %88, %42
+    %90: i64 = mul %89, %23
+    %91: i64 = xor %90, %44
+    %92: i64 = mul %91, %23
+    %93: i64 = xor %92, %46
+    %94: i64 = mul %93, %23
+    %95: i64 = xor %94, %48
+    %96: i64 = mul %95, %23
+    %97: f64 = fadd %49, %50
+    %98: f64 = fadd %97, %51
+    %99: f64 = fadd %98, %52
+    %100: f64 = fadd %99, %53
+    %101: f64 = fadd %100, %54
+    %102: f64 = fadd %101, %55
+    %103: f64 = fadd %102, %56
+    %104: f64 = fadd %103, %57
+    %105: f64 = fadd %104, %58
+    %106: i64 = bitcast %105
+    %107: i64 = xor %96, %106
+    %108: i64 = add %61, %12
+    next %108, %107, $68
+  }
+  return %59, $60
+}
+
+func @again(%0: i64, $1) -> (i64, st) {
+  %2: ptr, $3 = slot $1 size=144 align=16
+  %4: ptr, $5 = slot $3 size=32768 align=16
+  %6: i64 = const 32768
+  %7: i64 = const 1
+  %8: i64 = const 0
+  %9: i64 = const 64
+  %10: ptr = symaddr @task
+  %11: ptr = ptradd %2, %9
+  %12: i64, $13 = loop (%14: i64 = %8, %15: i64 = %0, $16 = $5) {
+    %17: i1 = icmp.uge %14, %0
+    if %17 {
+      exit 1, %15, $16
+    } else {
+      yield
+    }
+    $18 = newctx %11, %4, %6, %10, %2, $16
+    %19: i64, $20 = call @ask(%2, %15, $18)
+    %21: i64, $22 = call @ask(%2, %19, $20)
+    %23: i64 = add %14, %7
+    next %23, %21, $22
+  }
+  return %12, $13
+}
+
+func @self(%0: i64, $1) -> (i64, st) {
+  %2: ptr, $3 = slot $1 size=64 align=16
+  $4 = swapctx %2, %2, $3
+  %5: i64 = add %0, %0
+  return %5, $4
+}
+
+func @main($0) -> (i64, st) {
+  %1: i64 = const 9
+  %2: i64 = const 2
+  %3: i64, $4 = call @turns(%1, $0)
+  %5: i64, $6 = call @again(%1, $4)
+  %7: i64, $8 = call @self(%2, $6)
+  %9: i64 = xor %3, %5
+  %10: i64 = add %9, %7
+  return %10, $8
+}

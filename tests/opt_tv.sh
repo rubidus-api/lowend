@@ -20,6 +20,8 @@ same_as() { # <before> <after>; ample time, for a busy machine is no counterexam
     }
 }
 
+facts_only=
+for p in merge aegraph mem loads checks order divc inline sets apart skip fill count strength literal seek words lanes walk short ask late; do facts_only="$facts_only --no-pass $p"; done
 cases=0
 verify_case() { # <name> <gir content>
     name=$1
@@ -40,7 +42,15 @@ verify_case() { # <name> <gir content>
         same_as before unasked
         from=unasked
     fi
-    same_as "$from" after
+    if grep -q '^ *readable ' "$tmp/$name.before.gir"; then # what is read by leave of it is shown while it is there; then it alone goes
+        "$tool" opt --no-pass facts "$tmp/$name.before.gir" -o "$tmp/$name.stated.gir"
+        same_as "$from" stated
+        "$tool" opt $facts_only "$tmp/$name.stated.gir" -o "$tmp/$name.dropped.gir"
+        ! grep -q '^ *readable ' "$tmp/$name.after.gir" || { echo "opt_tv: FAIL $name: a statement is left at the end"; exit 1; }
+        cmp "$tmp/$name.dropped.gir" "$tmp/$name.after.gir" || { echo "opt_tv: FAIL $name: more than the statements went at the end"; exit 1; }
+    else
+        same_as "$from" after
+    fi
     cases=$((cases + 1))
 }
 
@@ -1023,12 +1033,145 @@ func @f(%p: ptr, %n: i64, %len: i64, %k: i64, $s) -> (i64, st) {
 EOF
 [ "$(grep -c ' = trapif ' "$tmp/order.after.gir")" = 2 ] || { echo "opt_tv: FAIL order: not 2 checks left"; exit 1; }
 others=
-for p in merge aegraph mem loads checks divc inline sets apart skip fill count strength literal lanes walk short ask late facts; do others="$others --no-pass $p"; done
+for p in merge aegraph mem loads checks divc inline sets apart skip fill count strength literal seek words lanes walk short ask late facts; do others="$others --no-pass $p"; done
 "$tool" opt $others "$tmp/order.before.gir" -o "$tmp/order.alone.gir"
 python3 tests/gir_tv.py check-gone "$tmp/order.before.gir" "$tmp/order.alone.gir" --require-z3
 sed 's/icmp.ult %d, %len/icmp.ule %d, %len/' "$tmp/order.before.gir" >"$tmp/order.wrong.gir"
 sed 's/icmp.ult \(%[0-9a-z]*\), \(%[0-9a-z]*\)$/icmp.ule \1, \2/' "$tmp/order.alone.gir" >"$tmp/order.wrong.after.gir"
 ! python3 tests/gir_tv.py check-gone "$tmp/order.wrong.gir" "$tmp/order.wrong.after.gir" --require-z3 >/dev/null || { echo "opt_tv: FAIL order: a stack that may pass its end is accepted"; exit 1; }
+
+# a byte looked for 16 at a time, where two rows differ likewise, and four bytes compared at once: within `readable`
+verify_case find <<'EOF'
+gir 1 ptrbits=64
+trap 1 "past the end" exit=1
+func @find(%p: ptr, %n: i64, %from: i64, %c: i64, $s) -> (i64, st) export {
+  readable %p, %n
+  %one: i64 = const 1
+  %r: i64, $e = loop (%i: i64 = %from, $l = $s) {
+    %in: i1 = icmp.ult %i, %n
+    if %in {
+      yield
+    } else {
+      exit 1, %n, $l
+    }
+    %at: ptr = ptradd %p, %i
+    %b: i8, $m = load %at, $l align=1
+    %w: i64 = zext %b
+    %hit: i1 = icmp.eq %w, %c
+    if %hit {
+      exit 1, %i, $m
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    next %j, $m
+  }
+  return %r, $e
+}
+EOF
+verify_case differ <<'EOF'
+gir 1 ptrbits=64
+func @same(%p: ptr, %q: ptr, %n: i64, $s) -> (i64, st) export {
+  readable %p, %n
+  readable %q, %n
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %quote: i64 = const 34
+  %r: i64, $e = loop (%i: i64 = %zero, $l = $s) {
+    %in: i1 = icmp.ult %i, %n
+    if %in {
+      yield
+    } else {
+      exit 1, %n, $l
+    }
+    %at: ptr = ptradd %p, %i
+    %b: i8, $m = load %at, $l align=1
+    %aq: ptr = ptradd %q, %i
+    %b2: i8, $m2 = load %aq, $m align=1
+    %w: i64 = zext %b
+    %w2: i64 = zext %b2
+    %hit: i1 = icmp.ne %w, %w2
+    if %hit {
+      exit 1, %i, $m2
+    } else {
+      yield
+    }
+    %end: i1 = icmp.eq %w, %quote
+    if %end {
+      exit 1, %zero, $m2
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %one
+    next %j, $m2
+  }
+  return %r, $e
+}
+EOF
+verify_case word <<'EOF'
+gir 1 ptrbits=64
+func @word(%p: ptr, %n: i64, %at: i64, $s) -> (i64, st) export {
+  readable %p, %n
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %four: i64 = const 4
+  %end: i64, %o: i1 = addo.u %at, %four
+  %past: i1 = icmp.ugt %end, %n
+  %no: i1 = or %o, %past
+  if %no {
+    return %zero, $s
+  } else {
+    yield
+  }
+  %q: ptr = ptradd %p, %at
+  $e = block {
+    %a: i8, $1 = load %q, $s align=1
+    %ka: i8 = const 116
+    %ca: i1 = icmp.ne %a, %ka
+    if %ca {
+      exit 1, $1
+    } else {
+      yield
+    }
+    %q1: ptr = ptradd %q, %one
+    %b: i8, $2 = load %q1, $1 align=1
+    %kb: i8 = const 114
+    %cb: i1 = icmp.ne %b, %kb
+    if %cb {
+      exit 1, $2
+    } else {
+      yield
+    }
+    %two: i64 = const 2
+    %q2: ptr = ptradd %q, %two
+    %c: i8, $3 = load %q2, $2 align=1
+    %cc: i1 = icmp.ne %c, %ka
+    if %cc {
+      exit 1, $3
+    } else {
+      yield
+    }
+    %three: i64 = const 3
+    %q3: ptr = ptradd %q, %three
+    %d: i8, $4 = load %q3, $3 align=1
+    %cd: i1 = icmp.ne %d, %kb
+    if %cd {
+      exit 1, $4
+    } else {
+      yield
+    }
+    return %one, $4
+  }
+  return %zero, $e
+}
+EOF
+[ "$(grep -c ': v16xi8, .* = load ' "$tmp/find.after.gir")" = 1 ] || { echo "opt_tv: FAIL find: not looked for by lanes"; exit 1; }
+[ "$(grep -c ': v16xi8, .* = load ' "$tmp/differ.after.gir")" = 2 ] || { echo "opt_tv: FAIL differ: not by lanes"; exit 1; }
+[ "$(grep -c ' = load ' "$tmp/word.after.gir")" = 1 ] || { echo "opt_tv: FAIL word: not one load"; exit 1; }
+for name in find differ word; do # the same, with nothing stated, is refused
+    for x in before stated; do grep -v '^ *readable ' "$tmp/$name.$x.gir" >"$tmp/$name.unsaid.$x.gir"; done
+    ! python3 tests/gir_tv.py verify "$tmp/$name.unsaid.before.gir" "$tmp/$name.unsaid.stated.gir" --require-z3 >/dev/null || { echo "opt_tv: FAIL $name: bytes read that nothing says are there"; exit 1; }
+done
 
 # a place in a ring moves on by a comparison; what a slice asks of its two ends is asked one after the other
 cat >"$tmp/ring.before.gir" <<'EOF'

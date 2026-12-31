@@ -46,7 +46,7 @@ static bool text_of(const g_mod *m, g_arena *a, g_memsink *ms) {
 
 /* FNV-1a over the canonical texts of seeds 1 .. 200: the same on every compiler and machine.
  * When the generator changes on purpose, run `gen_test --digest` and put the new value here. */
-#define GEN_DIGEST 0xee2be4070d0f435eull
+#define GEN_DIGEST 0xb712d6fee74479eaull
 
 static uint64_t digest(void) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -174,10 +174,11 @@ int main(int argc, char **argv) {
     CHECK(d == GEN_DIGEST);
     if (d != GEN_DIGEST) fprintf(stderr, "gen_test: the texts of seeds 1-200 hash to 0x%016llx\n", (unsigned long long)d);
 
-    /* every operation the generator knows was made; it never makes calli */
+    /* every operation the generator knows was made; it never makes calli or newctx, and swapctx only when
+     * asked (pass_test does, and counts them) */
     unsigned missing = 0;
     for (unsigned k = 0; k < G_OP_COUNT; k++) {
-        if (k == G_CALLI || total.ops[k]) continue;
+        if (k == G_CALLI || k == G_NEWCTX || k == G_SWAPCTX || total.ops[k]) continue;
         if (count >= 500) {
             fprintf(stderr, "gen_test: no %s in %u modules\n", g_op_name((g_op)k), count);
             missing++;

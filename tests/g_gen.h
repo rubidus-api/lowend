@@ -35,6 +35,7 @@ typedef struct {
     unsigned ints_only; /* 1: integers up to 64 bits only, no floats, no atomics; 0: everything */
     unsigned floats;    /* 1 (without ints_only): integers up to 64 bits, floats and atomics; no i128 */
     unsigned lanes;     /* 1 (without ints_only): 128-bit lanes too, as values, parameters, results and in memory */
+    unsigned swaps;     /* 1: now and then a swapctx to its own place, with all that lives across it */
     unsigned max_params; /* parameters of a function, up to 10; 0: 4 */
     unsigned max_results; /* results of a function (not counting the state token), up to 10; 0: 3 */
 } g_gen_opts;

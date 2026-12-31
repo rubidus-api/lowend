@@ -59,7 +59,7 @@ build_target() { # <test target> -> <build-only target>
     case "$1" in
     test-core | test-core-units | test-core-proofs | test-core-tools) printf 'build-core\n' ;;
     test-api | test-rt-*) printf 'build-core\n' ;;
-    test-none-mem-* | test-none-args) printf 'build/lowend\n' ;;
+    test-none-mem-* | test-none-args | test-*-context) printf 'build/lowend\n' ;;
     test-none-gen-*) printf 'build-native\n' ;;
     test-x64)    printf 'build-x64\n' ;;
     test-a64 | test-a64-text | test-a64-c | test-win-*) printf 'build-a64\n' ;;
@@ -190,8 +190,8 @@ fresh; sed -i 's|    pop_to(x->r, fr->obj);|    (void)fr->obj;|' "$tmp/t/src/g_r
 grep -q '    (void)fr->obj;' "$tmp/t/src/g_run.c" || { echo 'mutants: FAIL  interpreter liveness mutant did not apply'; fail=1; }
 expect_fail "an interpreter whose slots outlive their call" test-core
 
-fresh; sed -i 's|            remove_obj(r, (uint32_t)k); /\* only|            if (false) remove_obj(r, (uint32_t)k); /* only|' "$tmp/t/src/g_run.c"
-grep -q '            if (false) remove_obj(r, (uint32_t)k); /\* only' "$tmp/t/src/g_run.c" || { echo 'mutants: FAIL  interpreter slot-rerun mutant did not apply'; fail=1; }
+fresh; sed -i 's|^            remove_obj(r, (uint32_t)k);$|            if (false) remove_obj(r, (uint32_t)k);|' "$tmp/t/src/g_run.c"
+grep -q '            if (false) remove_obj(r, (uint32_t)k);' "$tmp/t/src/g_run.c" || { echo 'mutants: FAIL  interpreter slot-rerun mutant did not apply'; fail=1; }
 expect_fail "an interpreter that keeps a slot whose node runs again" test-core
 
 fresh; sed -i 's|        x->r->shadow\[at + k\] = 1;|        (void)0;|' "$tmp/t/src/g_run.c"
@@ -1198,6 +1198,42 @@ exact_mutant "lanes: a memcpy that calls itself" src/g_pass_lanes.c '&& g_mod_sy
 exact_mutant "lanes: a counter that falls taken for one that grows" src/g_pass_lanes.c 'g_val n = r->falls ? two' 'g_val n = r->falls && !r ? two' test-core-units
 exact_mutant "lanes: volatile rows" src/g_pass_lanes.c 'if (ni->flags & G_NF_VOLATILE || x->nrows == ROWS)' 'if (x->nrows == ROWS)' test-core-units
 exact_mutant "lanes: a sum that passes 2^64 at the first number" src/g_pass_lanes.c 'r->flip) to = b = two(x, G_XOR, b, all, G_TY_I64);' 'r->flip) to = b = all;' test-core-units
+exact_mutant "readable: held past a call into C" src/g_pass_readable.c 'uint64_t after = calls_c(x, ni) ? 0 : live;' 'uint64_t after = live;' test-core-units
+exact_mutant "readable: held into a loop that calls C" src/g_pass_readable.c 'ni->op == G_LOOP ? after : live);' 'live);' test-core-units
+exact_mutant "readable: more bytes than stated" src/g_pass_readable.c 'g_orders_known(x->o, n, s->n, -(int64_t)at)' 'g_orders_known(x->o, n, s->n, 0)' test-core-units
+exact_mutant "readable: of another row" src/g_pass_readable.c 'if (s && s->p == p && ((s->n' 'if (s && (s->p == p || k == 0) && ((s->n' test-core-units
+exact_mutant "readable: a word that ends past them" src/g_pass_readable.c 's->n, -(int64_t)(at.at + len))' 's->n, -(int64_t)(at.at + 1))' test-core-units
+exact_mutant "interpreter: readable not asked" src/g_run.c 'len ? access(x, get(x, ni, 0), len, 1' 'len ? access(x, get(x, ni, 0), 1, 1' test-core-units
+exact_mutant "readable: left in what is done" src/g_pass_checks.c 'any = g_mod_node(m, (g_node){n})->op == G_READABLE;' 'any = false;' test-core-proofs
+exact_mutant "words: a byte that is used again" src/g_pass_words.c '|| x->uses[ld->res] != 1) return false;' ') return false;' test-core-units
+exact_mutant "words: ways out that differ" src/g_pass_words.c 'if (a->leaves_if != b->leaves_if || p->op != q->op || p->aux != q->aux ||' 'if (a->leaves_if != b->leaves_if || p->op != q->op ||' test-core-units
+exact_mutant "seek: a loop from here with fewer than 16 bytes" src/g_pass_lanes.c 'asks(l, G_ICMP_UGE, bound, per), ty, 2' 'asks(l, G_ICMP_UGE, bound, num(l, G_TY_I64, 1)), ty, 2' test-core-units
+exact_mutant "seek: 16 bytes past the end" src/g_pass_lanes.c 'const g_val last = two(l, G_SUB, bound, per, G_TY_I64);' 'const g_val last = two(l, G_SUB, bound, num(l, G_TY_I64, 15), G_TY_I64);' test-core-units
+exact_mutant "seek: the last of the 16, not the first" src/g_pass_lanes.c 'op_of(l, G_CTZ, 0, &half' 'op_of(l, G_CLZ, 0, &half' test-core-units
+exact_mutant "seek: one byte that both conditions must have, asked of either" src/g_pass_lanes.c '(ni->op == G_OR) == want ? G_AND : G_OR' 'G_AND' test-core-units
+exact_mutant "seek: a run of one byte" src/g_pass_lanes.c '(!stops_at_same || !stays(x, v[1]))' '!stays(x, v[1])' test-core-units
+exact_mutant "seek: nothing stated of a row" src/g_pass_lanes.c 'if (!g_reads_row(r, x->place[k], x->at[k], x->bound)) return G_OK;' '(void)r;' test-core-units
+exact_mutant "seek: a byte further on forgotten" src/g_pass_lanes.c 'if (x->at[k]) begin[k] = two' 'if (x->at[k] > 1) begin[k] = two' test-core-units
+exact_mutant "interpreter: slots of others die with a call" src/g_run.c 'r->objs[k].ctx == c && r->objs[k].call >= depth' '(r->objs[k].ctx == c || c + 1) && r->objs[k].call >= depth' test-core-units
+exact_mutant "interpreter: a stack that is gone" src/g_run.c 'if (r->ctxs[c].live && find_id(r, r->ctxs[c].stack) < 0) {' 'if (false) {' test-core-units
+exact_mutant "interpreter: a stack given again leaves who ran there" src/g_run.c '&& lo < r->ctxs[k].hi) end_ctx(r, k);' '&& lo < r->ctxs[k].hi && false) end_ctx(r, k);' test-core-units
+exact_mutant "readable: holds over a swapctx" src/g_pass_readable.c ' || ni->op == G_SWAPCTX) return true;' ') return true;' test-core-units
+exact_mutant "swapctx: r15 not kept" src/l_context.c '"\tmovq 56(%rsi), %r15\n"' '""' test-native-context
+exact_mutant "swapctx: rbx not kept" src/l_context.c '"\tmovq 16(%rsi), %rbx\n"' '""' test-native-context
+exact_mutant "newctx: a stack off sixteen" src/l_context.c '"\tandq $-16, %rsi\n"' '""' test-native-context
+exact_mutant "swapctx, aarch64: d15 not kept" src/l_context.c '"\tldp d14, d15, [sp, #144]\n"' '""' test-a64-context
+exact_mutant "swapctx, aarch64: x28 not kept" src/l_context.c '"\tldp x27, x28, [sp, #64]\n"' '""' test-a64-context
+exact_mutant "swapctx, Windows: xmm15 not kept" src/l_context.c '"\tmovaps 144(%rsp), %xmm15\n"' '""' test-win-context
+exact_mutant "swapctx, Windows: the system not told of the stack" src/l_context.c '"\tmovq %rax, %gs:8\n"' '""' test-win-context
+exact_mutant "validator: swapctx takes no memory away" tests/gir_tv.py '"calli", "newctx", "swapctx"):
+        return True' '"calli"):
+        return True' test-core-proofs
+exact_mutant "seek: done again where it was done" src/g_pass_lanes.c 'seeks(&x, n) && !sought(&x.l);' 'seeks(&x, n) && (!sought(&x.l) || n);' test-core-units
+exact_mutant "validator: bytes read that were not" tests/gir_tv.py 'if c.get_id() not in known] + may_read(b_mod, a_mod)' 'if c.get_id() not in known]' test-core-proofs
+exact_mutant "validator: readable past a call into C" tests/gir_tv.py '            mod.span += 1' '            mod.span += 0' test-core-proofs
+exact_mutant "validator: any place taken for one that is stated" tests/gir_tv.py '    return z3.And(z3.UGE(n, nb), z3.ULE(addr - p, n - nb))' '    return z3.UGE(n, nb)' test-core-proofs
+exact_mutant "validator: lanes ahead that go too far" tests/gir_tv.py 'show(z3.BoolVal(False), *here, *w)' 'pass' test-core-proofs
+exact_mutant "validator: lanes ahead that read what is not stated" tests/gir_tv.py 'show(z3.Or(*(within(addr, v.size() // 8, p, k) for p, k in live)), *holds)' 'pass' test-core-proofs
 exact_mutant "fill: up to and with the last" src/g_pass_fill.c 'if (p == G_ICMP_ULT || p == G_ICMP_NE)' 'if (p == G_ICMP_ULT || p == G_ICMP_ULE || p == G_ICMP_NE)' test-core-units
 exact_mutant "fill: from any number on" src/g_pass_fill.c '|| k != 0) return false;' ') return false;' test-core-units
 exact_mutant "fill: bytes that differ" src/g_pass_fill.c 'if ((k >> 8 * b & 0xFF) != x->byte) return false;' '(void)b;' test-core-units
@@ -1285,7 +1321,7 @@ exact_mutant "ask: a call behind an if asked again" src/g_pass_ask.c 'if (last !
 exact_mutant "ask: values given to more than a return" src/g_pass_ask.c '&& q->next != G_NONE && node(m, q->next)->op == G_RETURN' '&& q->next != G_NONE' test-core-units
 exact_mutant "ask: the call goes on from before the checks" src/g_pass_ask.c 'av[ni->nargs - 1] = x->state;' '' test-core-units
 exact_mutant "passes: one that runs once runs again" src/g_pass.c 'if (i < once) continue;' 'if (i < once && false) continue;' test-core-units
-exact_mutant "validator: a store before the question done twice" tests/gir_tv.py '"trunc", "bitcast", "addo", "subo", "mulo", "fact", "trapif", "load"}' '"trunc", "bitcast", "addo", "subo", "mulo", "fact", "trapif", "load", "store"}' test-core-proofs
+exact_mutant "validator: a store before the question done twice" tests/gir_tv.py '"trunc", "bitcast", "addo", "subo", "mulo", "fact", "readable", "trapif", "load"}' '"trunc", "bitcast", "addo", "subo", "mulo", "fact", "readable", "trapif", "load", "store"}' test-core-proofs
 exact_mutant "merge: a counter kept for what nobody asks for" src/g_pass_merge.c 'if (!wanted) continue;' '(void)wanted;' test-core-units
 exact_mutant "validator: a condition that may hold taken for false" tests/gir_tv.py 'if z3.is_false(when):' 'if not z3.is_true(when):' test-core-proofs
 exact_mutant "validator: a guess of a product taken for shown" tests/gir_tv.py 'any(g is p for p in products) and by_cases(clear(c), clear(when))' 'any(g is p for p in products)' test-core-proofs
@@ -1300,7 +1336,10 @@ exact_mutant "order: an and that is not 1 has neither side 1" src/g_pass_order.c
 exact_mutant "order: a guess not asked where the loop begins" src/g_pass_order.c 'ask(x, body->params + k, g_mod_arg(x->m, ni, k));' '(void)0;' test-core-units
 exact_mutant "order: a guess not asked where a round ends" src/g_pass_order.c 'given != G_NONE && k < ni->nargs' 'given != G_NONE && ni->op != G_NEXT && k < ni->nargs' test-core-units
 exact_mutant "order: a guess not asked where a region is left" src/g_pass_order.c 'given != G_NONE && k < ni->nargs' 'given != G_NONE && ni->op != G_EXIT && k < ni->nargs' test-core-units
-exact_mutant "order: the first walk is the last" src/g_pass_order.c 'if (e != G_OK || !x->changed) return e;' 'return e;' test-core-units
+exact_mutant "order: the first walk is the last" src/g_pass_order.c 'if (e != G_OK || (!x->changed && (!x->visit || x->telling))) return e;' 'if (e != G_OK || !x->visit || x->telling) return e;' test-core-units
+exact_mutant "order: told before the guesses hold" src/g_pass_order.c '    x->telling = false;
+    for' '    x->telling = true;
+    for' test-core-units
 exact_mutant "order: what an arm taught kept behind it" src/g_pass_order.c 'walk(x, ni->sub_rgn + k, from, to);
                 back_to(x, was);' 'walk(x, ni->sub_rgn + k, from, to);
                 (void)was;' test-core-units

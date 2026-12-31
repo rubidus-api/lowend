@@ -54,7 +54,7 @@ static void test_rules(void) {
         RULE(op, !(f & G_OPF_NT) || (f & G_OPF_TRAPS));
         /* An ordinary node is either pure or ordered by the state token. Regions carry the
          * token as an ordinary value, so they set neither. */
-        RULE(op, k != G_OPK_PLAIN || (f & (G_OPF_PURE | G_OPF_STATE)) || sig == G_SIG_FACT);
+        RULE(op, k != G_OPK_PLAIN || (f & (G_OPF_PURE | G_OPF_STATE)) || sig == G_SIG_FACT || sig == G_SIG_READABLE);
         RULE(op, k != G_OPK_REGION || f == 0);
         RULE(op, k != G_OPK_TERM || !(f & G_OPF_PURE));
 

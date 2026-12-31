@@ -1,0 +1,24 @@
+say 0.125
+task 715.500 715
+task 6215.500 17215
+say 1.125
+say 2.125
+say 3.125
+say 4.125
+task 2255.500 2255
+task 7755.500 18755
+say 5.125
+say 6.125
+say 7.125
+say 8.125
+task 3795.500 3795
+task 9295.500 20295
+say 9.125
+say 10.125
+say 11.125
+say 12.125
+task 5335.500 5335
+task 10835.500 21835
+say 13.125
+lowend: trap 7: a task gave up
+status 77

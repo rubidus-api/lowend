@@ -68,10 +68,12 @@ written. Both levels give the same answers and the same traps.
 | `count` | adding a comparison's 0 or 1 instead of branching round `x + 1`, and `select` instead of branching between two values made before, in innermost loops |
 | `strength` | carrying `n * i` round an innermost loop as a sum, `i` its counter |
 | `literal` | reading bytes of `data` that nothing can write when compiling, and unrolling a short loop over them, as in comparing with `"GET"` |
+| `seek` | looking for a byte, or for where two rows differ, 16 bytes at a time, where `readable` says they are there |
+| `words` | comparing bytes with constants 8, 4 or 2 at a time, where `readable` says they are there |
 | `lanes` | rows of integers in an innermost loop done 16 bytes at a time ahead of it, or by `memcpy`, where they lie apart |
 | `walk` | an address made anew in every round of an innermost loop, `p + (row + i) * 8`, carried as a pointer instead |
 | `late` | making a sum only where a way out asks for it |
-| `facts` | dropping the facts once they have been used |
+| `facts` | dropping the facts, and what `readable` says, once they have been used |
 | `isel` | choosing instructions that do several things at once (`asm`, `build`) |
 | `layout` | ordering blocks so that the common way falls through (`asm`, `build`) |
 | `unused` | leaving out functions that nothing reaches (`asm`, `build`) |
