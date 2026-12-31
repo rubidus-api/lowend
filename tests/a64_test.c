@@ -63,6 +63,83 @@ static void spelled(ctx *c, int line, const char *want, unsigned op, unsigned wi
     spelled(c, __LINE__, want, T_A64_##op, w, cc, (const m_opnd[]){__VA_ARGS__}, sizeof((const m_opnd[]){__VA_ARGS__}) / sizeof(m_opnd))
 #define NO(op, w, cc, ...) SP(nullptr, op, w, cc, __VA_ARGS__)
 
+/* Two instructions written as one: want, or null when each must be written alone. The text goes to o too. */
+typedef struct { unsigned op, width, cc; m_opnd ops[2]; uint32_t n; } half;
+static void paired(ctx *c, g_sink *o, int line, const char *want, bool near, half a, half b) {
+    uint32_t i = N, j = N;
+    OK(m_emit(c->m, c->f, c->f->entry, a.op, a.width, a.cc, a.ops, a.n, N, &i));
+    OK(m_emit(c->m, c->f, c->f->entry, b.op, b.width, b.cc, b.ops, b.n, N, &j));
+    g_memsink t;
+    g_memsink_init(&t, c->a);
+    bool one = false;
+    OK(t_a64_pair_text(c->m, c->f, 3, m_func_inst(c->f, i), m_func_inst(c->f, j), near, &t.sink, &one));
+    CHECK(one || t.len == 0);
+    g_putn(&t.sink, "", 1);
+    checks++;
+    if (one != (want != nullptr) || (want && strcmp(want, t.data) != 0)) {
+        failures++;
+        printf("a64_test: FAIL line %d: want `%s`, got `%s`\n", line, want ? want : "(two)", one ? t.data : "(two)");
+    }
+    if (one) g_put(o, "\t"), g_put(o, t.data), g_put(o, "\n"), c->forms++;
+}
+#define H(op, w, cc, ...) (half){T_A64_##op, w, cc, {__VA_ARGS__}, sizeof((const m_opnd[]){__VA_ARGS__}) / sizeof(m_opnd)}
+#define AT(base, disp) MEM(c, base, N, 1, disp, N)
+#define TWO(want, ...) paired(c, o, __LINE__, want, true, __VA_ARGS__)
+static void test_pairs(ctx *c, g_sink *o) {
+    const m_opnd L = m_blockop(0, N, 0), zero = m_imm(0);
+    const unsigned d1 = A_V0 + 1, d2 = A_V0 + 2;
+#define LD(w, r, base, disp) H(MOV, w, 0, D(r), AT(base, disp))
+#define ST(w, r, base, disp) H(MOV, w, 0, AT(base, disp), R(r))
+    TWO("ldp x1, x2, [x3]", LD(8, 1, 3, 0), LD(8, 2, 3, 8));
+    TWO("ldp x2, x1, [x3]", LD(8, 1, 3, 8), LD(8, 2, 3, 0));
+    TWO("ldp x1, x3, [x3, #504]", LD(8, 1, 3, 504), LD(8, 3, 3, 512));
+    TWO("ldp x20, x19, [x29, #-16]", LD(8, 19, A_X29, -8), LD(8, 20, A_X29, -16));
+    TWO("ldp w1, w2, [sp, #-256]", LD(4, 1, A_SP, -256), LD(4, 2, A_SP, -252));
+    TWO("stp x1, x1, [sp, #-512]", ST(8, 1, A_SP, -512), ST(8, 1, A_SP, -504));
+    TWO("stp x3, x4, [x3, #16]", ST(8, 3, 3, 16), ST(8, 4, 3, 24));
+    TWO("stp w4, wzr, [x3, #252]", H(STZ, 4, 0, AT(3, 256)), ST(4, 4, 3, 252));
+    TWO("stp xzr, xzr, [sp]", H(STZ, 8, 0, AT(A_SP, 0)), H(STZ, 8, 0, AT(A_SP, 8)));
+    TWO("ldp q1, q2, [x3, #-1024]", H(FMOV, 16, 0, D(d1), AT(3, -1024)), H(FMOV, 16, 0, D(d2), AT(3, -1008)));
+    TWO("stp d2, d1, [x3, #8]", H(FMOV, 8, 0, AT(3, 16), R(d1)), H(FMOV, 8, 0, AT(3, 8), R(d2)));
+    TWO("ldp s1, s2, [x3]", H(FMOV, 4, 0, D(d1), AT(3, 0)), H(FMOV, 4, 0, D(d2), AT(3, 4)));
+    static const char *const no = nullptr;
+    TWO(no, LD(8, 3, 3, 0), LD(8, 2, 3, 8));   /* the second reads the new x3 */
+    TWO(no, LD(8, 1, 3, 0), LD(8, 1, 3, 8));   /* one register twice */
+    TWO(no, LD(8, 1, 3, 0), LD(8, 2, 4, 8));   /* two bases */
+    TWO(no, LD(8, 1, 3, 0), LD(8, 2, 3, 16));  /* a hole */
+    TWO(no, LD(8, 1, 3, 0), LD(8, 2, 3, 4));   /* they meet */
+    TWO(no, LD(8, 1, 3, 512), LD(8, 2, 3, 520)); /* out of reach */
+    TWO(no, LD(4, 1, 3, -260), LD(4, 2, 3, -256));
+    TWO(no, LD(8, 1, 3, 4), LD(8, 2, 3, 12));  /* no multiple of the size */
+    TWO(no, LD(8, 1, 3, 0), LD(4, 2, 3, 8));   /* two sizes */
+    TWO(no, LD(8, 1, 3, 0), ST(8, 2, 3, 8));   /* a load and a store */
+    TWO(no, LD(2, 1, 3, 0), LD(2, 2, 3, 2));   /* there is none so small */
+    TWO(no, LD(8, 1, 3, 0), H(FMOV, 8, 0, D(d2), AT(3, 8)));
+    TWO(no, LD(8, 1, 3, 0), H(MOV, 8, 0, D(2), MEM(c, 3, 4, 1, 0, N)));
+    TWO(no, H(MOV, 8, 0, D(1), R(2)), H(MOV, 8, 0, D(3), R(4)));
+#define CB(want, near, op, w, r, k, cc) paired(c, o, __LINE__, want, near, H(op, w, 0, R(r), k), H(BCC, 0, cc, L))
+    CB("cbz x1, .L3_0", false, CMP, 8, 1, zero, A_CC_EQ);
+    CB("cbnz w1, .L3_0", false, CMP, 4, 1, zero, A_CC_NE);
+    CB("cbnz w1, .L3_0", true, CMP, 4, 1, zero, A_CC_HI);
+    CB("cbz x1, .L3_0", true, CMP, 8, 1, zero, A_CC_LS);
+    CB("tbnz x1, #63, .L3_0", true, CMP, 8, 1, zero, A_CC_LT);
+    CB("tbz w1, #31, .L3_0", true, CMP, 4, 1, zero, A_CC_GE);
+    CB("tbnz w1, #31, .L3_0", true, CMP, 4, 1, zero, A_CC_MI);
+    CB("tbz x1, #63, .L3_0", true, CMP, 8, 1, zero, A_CC_PL);
+    CB("tbz w1, #0, .L3_0", true, TST, 8, 1, m_imm(1), A_CC_EQ);
+    CB("tbnz w1, #31, .L3_0", true, TST, 4, 1, m_imm(-0x7fffffff - 1), A_CC_NE);
+    CB("tbnz x1, #32, .L3_0", true, TST, 8, 1, m_imm(1ll << 32), A_CC_NE);
+    CB(no, false, TST, 8, 1, m_imm(1), A_CC_EQ);  /* out of reach */
+    CB(no, false, CMP, 8, 1, zero, A_CC_LT);
+    CB(no, true, CMP, 8, 1, zero, A_CC_GT);
+    CB(no, true, CMP, 8, 1, zero, A_CC_HS);
+    CB(no, true, CMP, 8, 1, m_imm(1), A_CC_EQ);
+    CB(no, true, CMP, 8, 1, R(2), A_CC_EQ);
+    CB(no, true, TST, 8, 1, m_imm(3), A_CC_EQ);
+    CB(no, true, TST, 8, 1, m_imm(1), A_CC_LT);
+    CB(no, true, CMN, 8, 1, zero, A_CC_EQ);
+}
+
 static void test_spelled(ctx *c) {
     const unsigned d1 = A_V0 + 1, d2 = A_V0 + 2, d9 = A_V31;
     SP("mov x0, x1", MOV, 8, 0, D(0), R(1));
@@ -120,6 +197,11 @@ static void test_spelled(ctx *c) {
     SP("lsl x0, x1, #63", LSL, 8, 0, D(0), R(1), m_imm(63));
     SP("asr w0, w1, w2", ASR, 4, 0, D(0), R(1), R(2));
     NO(LSR, 4, 0, D(0), R(1), m_imm(32));
+    SP("ubfx x0, x1, #3, #61", UBFX, 8, 0, D(0), R(1), m_imm(3), m_imm(61));
+    SP("ubfx w0, w1, #31, #1", UBFX, 4, 0, D(0), R(1), m_imm(31), m_imm(1));
+    NO(UBFX, 4, 0, D(0), R(1), m_imm(31), m_imm(2));
+    NO(UBFX, 8, 0, D(0), R(1), m_imm(64), m_imm(1));
+    NO(UBFX, 8, 0, D(0), R(1), m_imm(3), m_imm(0));
     SP("extr x0, x1, x2, #7", EXTR, 8, 0, D(0), R(1), R(2), m_imm(7));
     SP("sxtw x0, w1", SXTW, 8, 0, D(0), R(1));
     SP("uxtb w0, w1", UXTB, 4, 0, D(0), R(1));
@@ -287,6 +369,7 @@ static int64_t immediate(unsigned op, unsigned w, unsigned n) {
     if (op == T_A64_AND || op == T_A64_ORR || op == T_A64_EOR || op == T_A64_TST) return (w == 8 ? logic8 : logic)[n % 5];
     if (op == T_A64_LSL || op == T_A64_LSR || op == T_A64_ASR || op == T_A64_ROR || op == T_A64_EXTR || op == T_A64_ADDSL || op == T_A64_SUBSL)
         return n % 3 == 0 ? 1 : n % 3 == 1 ? 8 * w - 1 : 13;
+    if (op == T_A64_UBFX) return n % 3 == 0 ? 1 : n % 3 == 1 ? 4 * w - 1 : 13; /* both of them */
     return arith[n % LEN(arith)];
 }
 
@@ -324,6 +407,7 @@ static void put_form(ctx *c, g_sink *o, unsigned op, unsigned w, unsigned cc, co
 static void forms(ctx *c, g_sink *o) {
     const m_target *t = t_a64_target();
     g_put(o, "\t.text\n.L3_0:\n");
+    test_pairs(c, o); /* first: tbz does not reach far */
     for (unsigned op = M_OP_TARGET; op < T_A64_END; op++) {
         const m_instdesc *d = m_desc(t, op);
         CHECK(d != nullptr);

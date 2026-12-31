@@ -39,7 +39,9 @@ With `--no-places`, `opt`, `asm` and `build` forget the file, line and function 
 only and a debugger shows no lines. Every place costs about 14 bytes of code and 16 of data, and each name is stored once; no
 instruction that runs when nothing traps is different.
 
-A function has unwind information, so debuggers and exceptions of other languages can pass through its frame. Code for
+A function has unwind information, so debuggers and exceptions of other languages can pass through its frame. At `-O1` on Linux
+the frame is made only on the ways that need one, so `rbp` and `x29` do not always lead from frame to frame: a profiler has to
+use the unwind information. Code for
 Windows runs well under wine and has run on Windows 11.
 
 ## Optimising
@@ -60,11 +62,14 @@ written. Both levels give the same answers and the same traps.
 | `apart` | asking each part of a check by itself: `trapif a or b` as two checks, so each can go or be compared and jumped on |
 | `skip` | going past an `if` whose answer is known on the way there, as in a chain of `==` or a constant asked about at once |
 | `short` | going straight on when one `if` has already decided the next, as in `a || b` |
+| `ask` | where a function calls itself twice or more, as one that walks a tree does, asking what it asks first before each call, so that a call that would end at once is not made |
 | `inline` | copying functions into their callers: small ones, and larger ones called from one place; and a small function that calls itself two or three times into itself |
 | `fill` | writing one byte over and over with `memset` instead of a loop; a module that defines `memset` itself keeps its loops |
 | `count` | adding a comparison's 0 or 1 instead of branching round `x + 1`, and `select` instead of branching between two values made before, in innermost loops |
 | `strength` | carrying `n * i` round an innermost loop as a sum, `i` its counter |
+| `literal` | reading bytes of `data` that nothing can write when compiling, and unrolling a short loop over them, as in comparing with `"GET"` |
 | `lanes` | rows of integers in an innermost loop done 16 bytes at a time ahead of it, or by `memcpy`, where they lie apart |
+| `walk` | an address made anew in every round of an innermost loop, `p + (row + i) * 8`, carried as a pointer instead |
 | `late` | making a sum only where a way out asks for it |
 | `facts` | dropping the facts once they have been used |
 | `isel` | choosing instructions that do several things at once (`asm`, `build`) |
@@ -142,11 +147,12 @@ each its kind (0 integer, 1 float, 2 pointer) and its bits. A trap routine may b
 
 **Without a C library on Linux.** `--libc none` makes a static program that contains no libc and talks to the kernel
 itself; it needs nothing else on the machine it runs on. Results, traps and exit values are the same. lowend then gives a program
-three functions:
+four functions:
 
 | | |
 |---|---|
 | `memcpy`, `memset` | as in C; compiled code calls them |
+| `memmove` | as in C; unless the program has its own |
 | `@__lw_syscall` | calls the kernel: the number of the system call, which differs between x86-64 and aarch64, and six arguments, 0 for those not used |
 
 ```
@@ -187,8 +193,8 @@ among them) unless given `-D_UCRT`; for what it compiles without that, use `--li
 A start of your own is called `mainCRTStartup`. With a C library, `main` gets its arguments in the code page of
 the system.
 
-**Without a C library on Windows.** With `--libc none` the program needs `kernel32.dll` and nothing else. It has `memcpy`
-and `memset`, but not `@__lw_syscall`: the numbers of Windows' system calls change from one version to the next. A
+**Without a C library on Windows.** With `--libc none` the program needs `kernel32.dll` and nothing else. It has `memcpy`,
+`memmove` and `memset`, but not `@__lw_syscall`: the numbers of Windows' system calls change from one version to the next. A
 program with or without a C library can call the functions of `kernel32.dll` by their names. lowend knows about 190 of them, for
 files, memory, processes, threads, waiting, the console and time; of functions that come in two spellings, only the one for
 UTF-16, such as `CreateFileW`. For others, or another DLL, give its import library after `-o EXE`.
@@ -216,7 +222,7 @@ and `ld` read names in the code page of the system, so a name with other letters
 
 ## Debugging
 
-A module that says where its operations come from (`file 0 "prog.x"`, then `!0:12` at the end of a line) is
+A module that says where its operations come from (`file 0 "prog.x"`, then a line `!0:12` above them) is
 compiled with DWARF line information: a debugger stops at a function by name or at `prog.x:12`, and shows the line
 of each frame. It is the same under GNU `as` and `llvm-mc`. Variables and types are not described.
 

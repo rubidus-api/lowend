@@ -137,16 +137,16 @@ expect "asm refuses an unknown --no-pass" 2 "" "unknown pass 'nosuch'" -- asm --
 "$tool" asm -O0 tests/golden/asm.gir >"$tmp/a0.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/a0.s" tests/golden/asm.s || { printf 'cli_test: FAIL asm -O0 differs from tests/golden/asm.s\n'; fail=1; }
-"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline --no-pass isel --no-pass layout --no-pass unused tests/golden/asm.gir >"$tmp/a1.s" 2>"$tmp/err"
+"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass ask --no-pass fill --no-pass count --no-pass strength --no-pass literal --no-pass lanes --no-pass walk --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline --no-pass isel --no-pass layout --no-pass unused tests/golden/asm.gir >"$tmp/a1.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/a1.s" tests/golden/asm.s || { printf 'cli_test: FAIL asm -O1 with every pass off differs from tests/golden/asm.s\n'; fail=1; }
-"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline --no-pass layout tests/golden/isel.gir >"$tmp/isel.s" 2>"$tmp/err"
+"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass ask --no-pass fill --no-pass count --no-pass strength --no-pass literal --no-pass lanes --no-pass walk --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline --no-pass layout tests/golden/isel.gir >"$tmp/isel.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/isel.s" tests/golden/isel.s || { printf 'cli_test: FAIL instruction selection differs from tests/golden/isel.s\n'; diff -u tests/golden/isel.s "$tmp/isel.s" | head -n 30; fail=1; }
-"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline tests/golden/layout.gir >"$tmp/layout.s" 2>"$tmp/err"
+"$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass ask --no-pass fill --no-pass count --no-pass strength --no-pass literal --no-pass lanes --no-pass walk --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline tests/golden/layout.gir >"$tmp/layout.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/layout.s" tests/golden/layout.s || { printf 'cli_test: FAIL block layout differs from tests/golden/layout.s\n'; diff -u tests/golden/layout.s "$tmp/layout.s" | head -n 30; fail=1; }
-"$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass fill --no-pass count --no-pass strength --no-pass lanes --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass facts tests/golden/inline.gir >"$tmp/inline.gir" 2>"$tmp/err"
+"$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass ask --no-pass fill --no-pass count --no-pass strength --no-pass literal --no-pass lanes --no-pass walk --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass facts tests/golden/inline.gir >"$tmp/inline.gir" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/inline.gir" tests/golden/inline.out.gir || { printf 'cli_test: FAIL inlining differs from tests/golden/inline.out.gir\n'; diff -u tests/golden/inline.out.gir "$tmp/inline.gir" | head -n 30; fail=1; }
 "$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline tests/golden/short.gir >"$tmp/short.gir" 2>"$tmp/err"
@@ -228,7 +228,7 @@ fi
 printf 'gir 1 ptrbits=64\ntrap 7 "seven" exit=9\nfile 0 "in.low"\n\nfunc @callee(%%0: i1, $1) -> (st) {\n  $2 = trapif %%0, $1 code=7 !0:4\n  return $2 !0:5\n}\n\nfunc @f(%%0: i1, $1) -> (st) export {\n  $2 = call @callee(%%0, $1) !0:9\n  return $2 !0:10\n}\n' >"$tmp/inl.gir"
 "$tool" opt "$tmp/inl.gir" -o "$tmp/inl2.gir"
 expect "inlining keeps the function of a place" 9 "" "trap 7: seven at in.low:4 in callee" -- run "$tmp/inl2.gir" @f 1
-expect "the text names that function" 0 "$(sed "/^func @f/,\$d" "$tmp/inl.gir")${nl}${nl}func @f(%0: i1, \$1) -> (st) export {${nl}  \$2 = trapif %0, \$1 code=7 !0:4 @callee${nl}  return \$2 !0:10${nl}}" "" -- fmt "$tmp/inl2.gir"
+expect "the text names that function" 0 "$("$tool" fmt "$tmp/inl.gir" | sed "/^func @f/,\$d")${nl}${nl}func @f(%0: i1, \$1) -> (st) export {${nl}  !0:4 @callee${nl}  \$2 = trapif %0, \$1 code=7${nl}  !0:10${nl}  return \$2${nl}}" "" -- fmt "$tmp/inl2.gir"
 
 # values each used twice by the next: as many ways through them as 2^80, and one look at each is enough
 awk 'BEGIN { print "gir 1 ptrbits=64\n\nfunc @f(%a: i64, %b: i64, $s) -> (i64, st) {\n  %v0: i64 = add %a, %b"

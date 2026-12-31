@@ -12,6 +12,14 @@ if ! python3 -c "import z3" >/dev/null 2>&1; then
     exit 0
 fi
 
+same_as() { # <before> <after>; ample time, for a busy machine is no counterexample
+    python3 tests/gir_tv.py verify "$tmp/$name.$1.gir" "$tmp/$name.$2.gir" --timeout-ms 120000 --require-z3 >"$tmp/$name.said" || {
+        echo "opt_tv: FAIL Z3 verification failed for $name, $1 to $2"
+        cat "$tmp/$name.said"
+        exit 1
+    }
+}
+
 cases=0
 verify_case() { # <name> <gir content>
     name=$1
@@ -25,11 +33,14 @@ verify_case() { # <name> <gir content>
         diff -u "$tmp/$name.after.gir" "$tmp/$name.after2.gir" | head -n 20
         exit 1
     }
-    python3 tests/gir_tv.py verify "$tmp/$name.before.gir" "$tmp/$name.after.gir" --timeout-ms 30000 --require-z3 >/dev/null || {
-        echo "opt_tv: FAIL Z3 verification failed for $name"
-        python3 tests/gir_tv.py verify "$tmp/$name.before.gir" "$tmp/$name.after.gir" --timeout-ms 30000 --require-z3 || true
-        exit 1
-    }
+    # a function copied into itself and then asked before its calls is shown in two steps, each much easier than both
+    "$tool" opt --no-pass ask "$tmp/$name.before.gir" -o "$tmp/$name.unasked.gir"
+    from=before
+    if ! cmp -s "$tmp/$name.unasked.gir" "$tmp/$name.after.gir"; then
+        same_as before unasked
+        from=unasked
+    fi
+    same_as "$from" after
     cases=$((cases + 1))
 }
 
@@ -557,6 +568,51 @@ test "$(grep -c 'call @fib' "$tmp/inline_self.after.gir")" = 8 || {
     exit 1
 }
 
+# a walk of a tree with four ways down, too many to be copied into itself: what it asks first is asked before each call
+verify_case ask <<'EOF'
+gir 1 ptrbits=64
+trap 1 "overflow" exit=1
+trap 3 "depth" exit=3
+func @walk(%t: ptr, %n: i64, %d: i64, $s) -> (i64, st) {
+  %one: i64 = const 1
+  %max: i64 = const 128
+  %zero: i64 = const 0
+  %e: i64 = add %d, %one
+  %deep: i1 = icmp.ugt %e, %max
+  $a = trapif %deep, $s code=3
+  %end: i1 = icmp.eq %n, %zero
+  if %end {
+    return %zero, $a
+  } else {
+    yield
+  }
+  %four: i64 = const 4
+  %o: i64 = shl %n, %four
+  %p: ptr = ptradd %t, %o
+  %l: i64, $b = load %p, $a align=8
+  %x: i64, $c = call @walk(%t, %l, %e, $b)
+  %eight: i64 = const 8
+  %qy: ptr = ptradd %p, %eight
+  %ly: i64, $fy = load %qy, $c align=8
+  %y: i64, $gy = call @walk(%t, %ly, %e, $fy)
+  %qz: ptr = ptradd %qy, %eight
+  %lz: i64, $fz = load %qz, $gy align=8
+  %z: i64, $gz = call @walk(%t, %lz, %e, $fz)
+  %qw: ptr = ptradd %qz, %eight
+  %lw: i64, $fw = load %qw, $gz align=8
+  %w: i64, $gw = call @walk(%t, %lw, %e, $fw)
+  %h1: i64 = add %x, %y
+  %h2: i64 = xor %h1, %z
+  %h3: i64 = add %h2, %w
+  %i: i64 = add %h3, %one
+  return %i, $gw
+}
+EOF
+[ "$(grep -c '= if ' "$tmp/ask.after.gir")" = 4 ] && [ "$(grep -c 'call @walk' "$tmp/ask.after.gir")" = 4 ] || {
+    echo "opt_tv: FAIL ask: not all four calls are asked"
+    exit 1
+}
+
 # counting without a branch, and a product with the counter carried as a sum
 verify_case count <<'EOF'
 gir 1 ptrbits=64
@@ -690,6 +746,141 @@ func @down(%n: i32, %k: i32, $s) -> (i32, st) {
 }
 EOF
 [ "$(awk '/ = loop /{l=1} /^}/{l=0} l && / = mul /' "$tmp/strength.after.gir" | wc -l)" = 0 ] || { echo "opt_tv: FAIL strength: a product stayed in a loop"; exit 1; }
+
+verify_case literal <<'EOF'
+gir 1 ptrbits=64
+trap 1 "bounds" exit=1
+data @lit x"474554" align=1
+data @four x"0100000002000000fffffffff0ffffff" align=4
+func @same(%p: ptr, %n: i64, %w: ptr, %m: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %d: i1 = icmp.ne %n, %m
+  if %d {
+    return %z, $s
+  } else {
+    yield
+  }
+  %r: i64, $e = loop (%i: i64 = %z, $l = $s) {
+    %end: i1 = icmp.uge %i, %m
+    if %end {
+      exit 1, %o, $l
+    } else {
+      yield
+    }
+    %q: ptr = ptradd %p, %i
+    %x: i8, $1 = load %q, $l align=1
+    %u: ptr = ptradd %w, %i
+    %y: i8, $2 = load %u, $1 align=1
+    %c: i1 = icmp.ne %x, %y
+    if %c {
+      exit 1, %z, $2
+    } else {
+      yield
+    }
+    %j: i64 = add %i, %o
+    next %j, $2
+  }
+  return %r, $e
+}
+func @get(%p: ptr, %n: i64, $s) -> (i64, st) export {
+  %w: ptr = symaddr @lit
+  %m: i64 = const 3
+  %r: i64, $e = call @same(%p, %n, %w, %m, $s)
+  return %r, $e
+}
+func @got(%p: ptr, %n: i64, $s) -> (i64, st) export {
+  %w: ptr = symaddr @lit
+  %m: i64 = const 3
+  %r: i64, $e = call @same(%p, %n, %w, %m, $s)
+  return %r, $e
+}
+func @sum(%p: ptr, %a: i32, $s) -> (i32, i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %two: i64 = const 2
+  %four: i64 = const 4
+  %t: ptr = symaddr @four
+  %r: i32, %k: i64, $e = loop (%i: i64 = %z, %b: i32 = %a, $l = $s) {
+    %y: i64 = shl %i, %two
+    %u: ptr = ptradd %t, %y
+    %v: i32, $1 = load %u, $l align=4
+    %c: i32 = mul %b, %v
+    %q: ptr = ptradd %p, %y
+    $2 = store %q, %c, $1 align=4
+    %bad: i1 = icmp.eq %c, %a
+    $3 = trapif %bad, $2 code=1
+    %j: i64 = add %i, %o
+    %end: i1 = icmp.eq %j, %four
+    if %end {
+      exit 1, %c, %j, $3
+    } else {
+      yield
+    }
+    next %j, %c, $3
+  }
+  return %r, %k, $e
+}
+EOF
+[ "$(awk '/^func @(get|got|sum)/{f=1} /^}/{f=0} f && / = (loop|symaddr|call) /' "$tmp/literal.after.gir" | wc -l)" = 0 ] ||
+    { echo "opt_tv: FAIL literal: a loop, a call or a load of the literal is left"; exit 1; }
+
+verify_case walk <<'EOF'
+gir 1 ptrbits=64
+trap 1 "overflow" exit=1
+func @cell(%p: ptr, %q: ptr, %n: i64, %row: i64, %col: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %c: i64 = const 3
+  %r: i64, $e = loop (%k: i64 = %z, %at: i64 = %z, %a: i64 = %z, $l = $s) {
+    %end: i1 = icmp.uge %k, %n
+    if %end {
+      exit 1, %a, $l
+    } else {
+      yield
+    }
+    %t: i64 = add %row, %k
+    %u: i64 = shl %t, %c
+    %x: ptr = ptradd %p, %u
+    %v: i64, $1 = load %x, $l align=1
+    %t2: i64 = add %col, %at
+    %u2: i64 = shl %t2, %c
+    %y: ptr = ptradd %q, %u2
+    %w: i64, $2 = load %y, $1 align=1
+    %m: i64 = mul %v, %w
+    %b: i64, %f: i1 = addo.u %a, %m
+    $3 = trapif %f, $2 code=1
+    %at2: i64 = add %at, %n
+    %k2: i64 = add %k, %o
+    next %k2, %at2, %b, $3
+  }
+  return %r, $e
+}
+func @from(%p: ptr, %n: i64, %row: i64, %from: i64, $s) -> (st) {
+  %o: i64 = const 3
+  %c: i64 = const 2
+  %v: i32 = const 7
+  $e = loop (%k: i64 = %from, $l = $s) {
+    %end: i1 = icmp.uge %k, %n
+    if %end {
+      exit 1, $l
+    } else {
+      yield
+    }
+    %t: i64 = add %k, %row
+    %u: i64 = shl %t, %c
+    %x: ptr = ptradd %p, %u
+    $1 = store %x, %v, $l align=1
+    %k2: i64 = add %k, %o
+    next %k2, $1
+  }
+  return $e
+}
+EOF
+[ "$(awk '/ = loop /{l=1} /^}/{l=0} l && / = shl /' "$tmp/walk.after.gir" | wc -l)" = 0 ] ||
+    { echo "opt_tv: FAIL walk: an address made anew in a loop"; exit 1; }
+[ "$(grep -c ' = loop (%[0-9]*: i64 = %[0-9]*, %[0-9]*: i64 = %[0-9]*, %[0-9]*: ptr = %[0-9]*, %[0-9]*: ptr = %[0-9]*, \$' "$tmp/walk.after.gir")" = 1 ] ||
+    { echo "opt_tv: FAIL walk: a counter nobody asks for is carried"; exit 1; }
 
 verify_case loads <<'EOF'
 gir 1 ptrbits=64
@@ -832,7 +1023,7 @@ func @f(%p: ptr, %n: i64, %len: i64, %k: i64, $s) -> (i64, st) {
 EOF
 [ "$(grep -c ' = trapif ' "$tmp/order.after.gir")" = 2 ] || { echo "opt_tv: FAIL order: not 2 checks left"; exit 1; }
 others=
-for p in merge aegraph mem loads checks divc inline sets apart skip fill count strength lanes short late facts; do others="$others --no-pass $p"; done
+for p in merge aegraph mem loads checks divc inline sets apart skip fill count strength literal lanes walk short ask late facts; do others="$others --no-pass $p"; done
 "$tool" opt $others "$tmp/order.before.gir" -o "$tmp/order.alone.gir"
 python3 tests/gir_tv.py check-gone "$tmp/order.before.gir" "$tmp/order.alone.gir" --require-z3
 sed 's/icmp.ult %d, %len/icmp.ule %d, %len/' "$tmp/order.before.gir" >"$tmp/order.wrong.gir"

@@ -48,9 +48,17 @@ CASES = [  # name, parameters, results, body, the instructions
     ("load_store", "%p: ptr, %i: i64", "i64", "%k: i64 = const 3; %n: i64 = const 1; %o: i64 = shl %i, %k; %q: ptr = ptradd %p, %o; %w: i64, $d = load %q, $s align=8; "
      "%v: i64 = add %w, %n; $e = store %q, %v, $d align=8", "ldr x2, [x0, x1, lsl #3]; add x2, x2, #1; str x2, [x0, x1, lsl #3]"),
     ("store_0", "%p: ptr", "", "%k: i64 = const 0; $e = store %p, %k, $s align=8", "str xzr, [x0]"),
+    ("field", "%a: i64", "i64", "%k: i64 = const 5; %m: i64 = const 1023; %s: i64 = shr.u %a, %k; %v: i64 = and %s, %m", "ubfx x0, x0, #5, #10"),
+    ("field_top", "%a: i32", "i32", "%k: i32 = const 22; %m: i32 = const 1023; %s: i32 = shr.u %a, %k; %v: i32 = and %m, %s", "lsr w0, w0, #22"),
+    ("branch_0", "%a: i64", "", "%k: i64 = const 0; %c: i1 = icmp.eq %a, %k; $e = trapif %c, $s code=1", "cbz"),
+    ("branch_sign", "%a: i64", "", "%k: i64 = const 0; %c: i1 = icmp.slt %a, %k; $e = trapif %c, $s code=1", "tbnz"),
+    ("branch_bit", "%a: i64", "", "%m: i64 = const 256; %k: i64 = const 0; %b: i64 = and %a, %m; %c: i1 = icmp.eq %b, %k; $e = trapif %c, $s code=1", "tbz"),
+    ("load_two", "%p: ptr", "i64", "%k: i64 = const 8; %q: ptr = ptradd %p, %k; %x: i64, $d = load %p, $s align=8; %y: i64, $e = load %q, $d align=8; %v: i64 = mul %x, %y",
+     "ldp x1, x0, [x0]; mul x0, x1, x0"),
+    ("store_two", "%p: ptr, %a: i64", "", "%k: i64 = const 8; %q: ptr = ptradd %p, %k; $d = store %q, %a, $s align=8; $e = store %p, %a, $d align=8", "stp x1, x1, [x0]"),
     ("slot", "%i: i64", "i64", "%p: ptr, $a = slot $s size=16 align=8; %m: i64 = const 1; %x: i64 = and %i, %m; %k: i64 = const 3; %o: i64 = shl %x, %k; "
      "%q: ptr = ptradd %p, %o; $b = store %q, %i, $a align=8; %e8: i64 = const 8; %r: ptr = ptradd %p, %e8; %v: i64, $e = load %r, $b align=8",
-     "add x1, sp, #0; str xzr, [sp]; str xzr, [sp, #8]; and x2, x0, #1; str x0, [x1, x2, lsl #3]; ldr x0, [sp, #8]"),
+     "add x1, sp, #0; stp xzr, xzr, [sp]; and x2, x0, #1; str x0, [x1, x2, lsl #3]; ldr x0, [sp, #8]"),
 ]
 
 out = ['gir 1 ptrbits=64\ntrap 1 "no" exit=9']
@@ -68,11 +76,15 @@ for line in r.stdout.splitlines():
         name, on = m[1], True
         got[name] = []
     elif line.startswith("\t") and not line.startswith("\t.") and name:
-        text = re.sub(r"^(b\.\w+) .*", r"\1", line.strip())
+        text = re.sub(r"^(b\.\w+|cbn?z|tbn?z) .*", r"\1", line.strip())
         on = on and not text.startswith("adrp")  # the traps come last
         if on and not FRAME.match(text):
             got[name].append(text)
 bad = 0
+FRAMED = r.stdout.count("x29, x30, [sp, #-16]!")
+if FRAMED != sum("trapif" in body or "slot" in body for _, _, _, body, _ in CASES):  # the others call nothing and keep nothing on the stack
+    bad += 1
+    print(f"a64_isel: FAIL {FRAMED} functions with a frame")
 for name, _, _, _, want in CASES:
     text = "; ".join(got.get(name, []))
     if len(sys.argv) > 3:

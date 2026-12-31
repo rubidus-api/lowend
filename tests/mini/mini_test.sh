@@ -83,8 +83,11 @@ if python3 -c 'import z3' 2>/dev/null; then
     xargs -P 4 -n 1 sh -c '
         same() { python3 tests/gir_tv.py verify "$1" "$2" --timeout-ms 20000 --require-z3; }
         same "$0/$2.gir" "$0/$2.opt.gir" >"$0/$2.tv" 2>&1 && exit 0
+        # a function copied into itself and then asked before its calls: one after the other
+        "$1" opt --no-pass ask "$0/$2.gir" -o "$0/$2.unasked.gir" && ! cmp -s "$0/$2.unasked.gir" "$0/$2.opt.gir" &&
+            same "$0/$2.gir" "$0/$2.unasked.gir" >>"$0/$2.tv" 2>&1 && same "$0/$2.unasked.gir" "$0/$2.opt.gir" >>"$0/$2.tv" 2>&1 && exit 0
         # slots that became parameters, checks that are gone and products that became sums at once: by the texts between
-        only=; for p in merge aegraph mem loads checks divc inline sets skip fill count strength short late facts; do only="$only --no-pass $p"; done
+        only=; for p in merge aegraph mem loads checks divc inline sets skip fill count strength short ask late facts; do only="$only --no-pass $p"; done
         "$1" opt --no-pass strength --no-pass order "$0/$2.gir" -o "$0/$2.mid.gir" && "$1" opt $only "$0/$2.mid.gir" -o "$0/$2.less.gir" &&
             same "$0/$2.gir" "$0/$2.mid.gir" >>"$0/$2.tv" 2>&1 &&
             python3 tests/gir_tv.py check-gone "$0/$2.mid.gir" "$0/$2.less.gir" --timeout-ms 20000 --require-z3 >>"$0/$2.tv" 2>&1 &&

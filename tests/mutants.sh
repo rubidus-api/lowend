@@ -62,7 +62,7 @@ build_target() { # <test target> -> <build-only target>
     test-none-mem-* | test-none-args) printf 'build/lowend\n' ;;
     test-none-gen-*) printf 'build-native\n' ;;
     test-x64)    printf 'build-x64\n' ;;
-    test-a64 | test-a64-c | test-win-*) printf 'build-a64\n' ;;
+    test-a64 | test-a64-text | test-a64-c | test-win-*) printf 'build-a64\n' ;;
     test-isel | test-lanes) printf 'build-x64\n' ;;
     test-native) printf 'build-native\n' ;;
     test-mini)   printf 'build-mini\n' ;;
@@ -1070,12 +1070,22 @@ exact_mutant "aarch64 with C: a signed narrow argument zero-extended" src/l_a64.
 exact_mutant "aarch64 with C: bits above a narrow value from C trusted" src/l_a64.c 'if (bytes_of(ty_of(x, v)) < 8) widen(x, r, raw, ty_of(x, v));
     else ' '' test-a64-c
 exact_mutant "aarch64 with C: a struct aligned to 32 used where gcc put it" src/l_a64.c 'if (a->cs.align > 16) { /*' 'if (false) { /*' test-a64-c
+exact_mutant "aarch64: ldp whose second load needs what the first overwrote" src/t_a64.c '(x.reg == y.reg || x.reg == x.base)' 'x.reg == y.reg' test-a64
+exact_mutant "aarch64: ldp and stp with their registers in the order of the text" src/t_a64.c 'put_access_reg(w, lo), comma(w), put_access_reg(w, hi);' 'put_access_reg(w, hi), comma(w), put_access_reg(w, lo);' test-a64
+exact_mutant "aarch64: tbz on the bit beside the sign" src/t_a64.c '        bit = bits - 1;' '        bit = bits - 2;' test-a64
+exact_mutant "aarch64: cbz for a branch on what is not 0" src/t_a64.c '? "cbnz" : "cbz"' '? "cbz" : "cbnz"' test-a64
+exact_mutant "aarch64: tbz further than it reaches" src/l_asm.c 'NEAR = 1600' 'NEAR = 160000' test-a64
+exact_mutant "aarch64: a field one bit too wide" src/l_a64.c 'm_imm(lo), m_imm(many)}' 'm_imm(lo), m_imm(many + 1)}' test-a64
+exact_mutant "aarch64: any mask taken for a field" src/l_a64.c ' || (mask & (mask + 1)) != 0 ||' ' ||' test-a64
+exact_mutant "aarch64: no frame for a function that calls" src/l_a64_frame.c 'x.none = x.still && !late.any && !calls(f2);' 'x.none = x.still && !late.any && (calls(f2) || true);' test-isel
+exact_mutant "aarch64: without a frame, the incoming area looked for above one" src/l_a64_frame.c 'x.base[k] = A_SP, x.off[k] = 0;' 'x.base[k] = A_SP;' test-a64
+exact_mutant "aarch64: saved registers noted in each other's place" src/l_a64_frame.c 'x->saved[j], save_at(j) - 16)' 'x->saved[j], save_at(j ^ 1) - 16)' test-a64
 exact_mutant "aarch64: a slot place the instruction does not hold" src/l_a64_frame.c 'if (size ? !t_a64_reach(d, size) :' 'if (size ? d == INT64_MIN :' test-a64
 exact_mutant "aarch64: a slot place held to the rule of add" src/l_a64_frame.c 'if (size ? !t_a64_reach(d, size) :' 'if (size == 99 ? true :' test-a64
 exact_mutant "aarch64: slots aligned past 16 with sp left as it was" src/l_a64_frame.c 'm_imm(-(int64_t)x->amax)' 'm_imm(-16)' test-a64
 exact_mutant "aarch64: callee-saved registers not given back" src/l_a64_frame.c '    for (unsigned k = 0; k < x->nsaved; k++) E(x, b, MOV, 8, D(x->saved[k]), mem(x, A_X29, save_at(k)));
 ' '' test-a64
-exact_mutant "aarch64: a frame note 16 bytes off" src/l_a64_frame.c 'cfi(x, b, M_CFI_OFFSET, x->saved[k], save_at(k) - 16);' 'cfi(x, b, M_CFI_OFFSET, x->saved[k], save_at(k));' test-a64
+exact_mutant "aarch64: a frame note 16 bytes off" src/l_a64_frame.c 'cfi(x, b, M_CFI_OFFSET, x->saved[j], save_at(j) - 16);' 'cfi(x, b, M_CFI_OFFSET, x->saved[j], save_at(j));' test-a64
 exact_mutant "aarch64: a large frame that steps over the guard page" src/l_a64_frame.c 'x.probe = total > PROBE_OVER || x.amax != 0;' 'x.probe = false;' test-a64
 exact_mutant "aarch64: incoming arguments looked for at the saved registers" src/l_a64_frame.c 'M_SLOT_ARGS_IN ? 16 : 0' 'M_SLOT_ARGS_IN ? 0 : 0' test-a64
 exact_mutant "aarch64 selection: a constant added that should be subtracted" src/l_a64.c 'sub == same ? T_A64_SUB : T_A64_ADD' 'sub ? T_A64_SUB : T_A64_ADD' test-a64
@@ -1149,10 +1159,26 @@ exact_mutant "aegraph: a result taken for what one of its exits gives" src/g_pas
 exact_mutant "aegraph: a result taken for a value made inside its region" src/g_pass_aegraph.c 'one < GIVEN_MANY && rgn_is_ancestor(x, en_at(x, one)->min_rgn, sk_id);' 'one < GIVEN_MANY;' test-core
 exact_mutant "aegraph: the step of a loop written before what still asks for the old value" src/g_pass_aegraph.c '(last == 1)) mark_slot_needs' '(last == 0)) mark_slot_needs' test-core
 exact_mutant "aegraph: a value written after what asks for it" src/g_pass_aegraph.c 'if (en_at(x, id)->first_slot != i) break;' 'if (en_at(x, id)->first_slot > i + 1) break;' test-core
-exact_mutant "a place written without the function it comes from" src/g_print.c 'if (!fn || (fn->len == p->fn->len &&' 'if (!fn || fn || (fn->len &&' test-core
+exact_mutant "a place written without the function it comes from" src/g_print.c 'if (!(fn.len == p->fn->len &&' 'if (false && !(fn.len == p->fn->len &&' test-core
+exact_mutant "places: the last one holds into the next function" src/g_parse.c '        p->held = G_NONE;
+        (void)parse_body' '        if (!p->held_file) p->held = G_NONE;
+        (void)parse_body' test-core-units
+exact_mutant "places: a place at the end of a line holds for the next" src/g_parse.c 'if (loc != G_NONE) file->used = true;' 'if (loc != G_NONE) { file->used = true; p->held = loc; p->held_file = file; }' test-core-units
+exact_mutant "places: a file that no statement stands in taken as used" src/g_parse.c 'if (!place_of(p, &at, &p->held, &p->held_file)) p->held = G_NONE;' 'if (!place_of(p, &at, &p->held, &p->held_file)) p->held = G_NONE; else if (p->held_file) p->held_file->used = true;' test-core-units
+exact_mutant "places: no line where they end" src/g_print.c 'if (loc == G_NONE) { g_put(p->s, "!-\n"); return; }' 'if (loc == G_NONE) return;' test-core-units
+exact_mutant "places: the function not looked at for a new line" src/g_print.c '&& x->line == y->line && f.len == g.len && memcmp(f.s, g.s, f.len) == 0' '&& x->line == y->line && (f.len || g.len)' test-core-units
 exact_mutant "skip: an answer given as 0 or -1 taken for 0 or 1" src/g_pass_skip.c 'if (q && q->op == G_ZEXT) {' 'if (q && (q->op == G_ZEXT || q->op == G_SEXT)) {' test-core-units
 exact_mutant "skip: the two answers of a comparison changed round" src/g_pass_skip.c 'av[res] = one->res[0];' 'av[res] = zero->res[0];' test-core-units
 exact_mutant "skip: both answers of a comparison given as 1" src/g_pass_skip.c 'c->args[res] = zero->res[0];' 'c->args[res] = one->res[0];' test-core-units
+exact_mutant "one function at a time: the first region inside it not looked at" src/g_pass_mem.c 'r = r == f->body_rgn ? f->span.rlo : r + 1;' 'r = r == f->body_rgn ? f->span.rlo + 1 : r + 1;' test-core-units
+exact_mutant "one function at a time: the last region inside it not looked at" src/g_pass_mem.c 'return r < f->span.rhi ? r : G_NONE;' 'return r + 1 < f->span.rhi ? r : G_NONE;' test-core-units
+exact_mutant "one function at a time: its parameters not set in the tables" src/g_ir.c '    if (s->nparams > 0) memset(p + (size_t)s->params * size, fill, (size_t)s->nparams * size);' '' test-core-units
+exact_mutant "one function at a time: what regions are given is not its own" src/g_ir.c 'if (ri->params + ri->nparams > s->vhi) s->vhi = ri->params + ri->nparams;' '' test-core-units
+exact_mutant "the same text: constants not compared" src/g_pass_same.c 'return c->lo == d->lo && c->hi == d->hi;' 'return c != nullptr && d != nullptr;' test-core-units
+exact_mutant "the same text: other operands taken for the same" src/g_pass_same.c '        if (v != w) return SAME_NO;' '' test-core-units
+exact_mutant "the same text: other places taken for the same" src/g_pass_same.c ' || x->loc != y->loc ||' ' ||' test-core-units
+exact_mutant "the same text: one of two modules longer" src/g_pass_same.c 'return n == o ? SAME_YES : SAME_NO;' 'return SAME_YES;' test-core-units
+exact_mutant "printer: a value of the function before still has its number" src/g_print.c '    while (p->next > 0) p->num[p->given[--p->next]] = G_NONE;' '    p->next = 0;' test-core-units
 exact_mutant "loads: known after a block though one way out does not know it" src/g_pass_mem.c 'if (!k) o->k[i].live = false;' 'if (!k) (void)0;' test-core-units
 exact_mutant "loads: the last way out taken for all" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!ld_before(x, k.val, o->start)) {' test-core-units
 exact_mutant "loads: a value made inside a block asked for after it" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!same) {' test-core-units
@@ -1224,7 +1250,45 @@ exact_mutant "strength: a product with what the loop changes" src/g_pass_strengt
 exact_mutant "strength: a step of another size taken for one" src/g_pass_strength.c 'if (p[k].step != 1) {' 'if (false) {' test-core-units
 exact_mutant "strength: a counter that counts down taken for one that counts up" src/g_pass_strength.c 'if (a->op == G_SUB) *step = 0 - *step;' '' test-core-units
 exact_mutant "strength: the product begins with n" src/g_pass_strength.c 'vmap[p[k].by], vmap[p[k].init], &x->vals[k]' 'vmap[p[k].by], vmap[p[k].by], &x->vals[k]' test-core-units
-exact_mutant "validator: a guess of a product taken for shown" tests/gir_tv.py 'any(g is p for p in products) and by_cases(clear(c))' 'any(g is p for p in products)' test-core-proofs
+exact_mutant "walk: a sum asked for besides" src/g_pass_walk.c 'if (!a || a->op != G_ADD || x->uses[v] != 1) return false;' 'if (!a || a->op != G_ADD) return false;' test-core-units
+exact_mutant "walk: a place asked for besides" src/g_pass_walk.c 'a->op != G_SHL || x->uses[v] != 1 ||' 'a->op != G_SHL ||' test-core-units
+exact_mutant "walk: a row the loop changes" src/g_pass_walk.c '&& before(m, s->row, body) && grows' '&& grows' test-core-units
+exact_mutant "walk: a step the loop changes" src/g_pass_walk.c '|| (!number(m, by, &c) && !before(m, by, body))) continue;' ') continue;
+        (void)c;' test-core-units
+exact_mutant "walk: an address not every round makes" src/g_pass_walk.c 'return !(around(m, body, n) >> 63);' 'return around(m, body, n) || true;' test-core-units
+exact_mutant "walk: a block left early taken for one gone through" src/g_pass_walk.c 'ways |= (in & 1ull << 63) | (in & ~(1ull << 63)) >> 1;' 'ways |= in & 1ull << 63;' test-core-units
+exact_mutant "walk: the pointer begins at the row" src/g_pass_walk.c 'vmap[s[k].row], vmap[s[k].init], &v' 'vmap[s[k].row], vmap[s[k].row], &v' test-core-units
+exact_mutant "walk: the pointer grows by the count, not by its bytes" src/g_pass_walk.c 'c <<= s[k].shift;' '' test-core-units
+exact_mutant "walk: a loop around another" src/g_pass_walk.c 'if (ni->op == G_LOOP) return false;' 'if (ni->op == G_LOOP) continue;' test-core-units
+exact_mutant "walk: more values than a loop has registers for" src/g_pass_walk.c 'nparams + have > MOST' 'nparams + have > 99' test-core-units
+exact_mutant "literal: what a call does with an address not looked at" src/g_pass_literal.c '&& ro[g_mod_rgn(m, (g_region){s->body})->params + k];' '&& (true || g_mod_rgn(m, (g_region){s->body})->params + k);' test-core-units
+exact_mutant "literal: a pointer carried round a loop not followed" src/g_pass_literal.c 'if (to != G_NONE) return ro[to + k];' 'if (to != G_NONE) return true;' test-core-units
+exact_mutant "literal: a sum with an address not followed" src/g_pass_literal.c 'return k == 0 && ro[ni->res];' 'return k == 0;' test-core-units
+exact_mutant "literal: a C function given an address taken for one that only reads" src/g_pass_literal.c 'return s->kind == G_SK_FUNC && !s->pabi' 'return s->kind != G_SK_FUNC ? true : !s->pabi' test-core-units
+exact_mutant "literal: a volatile load taken for any other" src/g_pass_literal.c 'case G_LOAD: return !(ni->flags & G_NF_VOLATILE);' 'case G_LOAD: return true;' test-core-units
+exact_mutant "literal: a load past the end" src/g_pass_literal.c '|| p.at > s->nbytes || s->nbytes - p.at < w / 8) return false;' '|| p.at >= s->nbytes) return false;' test-core-units
+exact_mutant "literal: the bytes the other way round" src/g_pass_literal.c '<< (8 * k);' '<< (8 * (w / 8 - 1 - k));' test-core-units
+exact_mutant "literal: a loop that reads no literal unrolled" src/g_pass_literal.c 'if (x->reads == 0) return NONE;' '' test-core-units
+exact_mutant "literal: one copy too few" src/g_pass_literal.c 'k <= x->rounds[n]; k++' 'k < x->rounds[n]; k++' test-core-units
+exact_mutant "literal: both arms of a decided if taken for possible" src/g_pass_literal.c 'if (!c.is || k == (c.at ? 0 : 1))' 'if (c.is || !c.is)' test-core-units
+exact_mutant "literal: the arm not taken looked at" src/g_pass_literal.c 'k == (c.at ? 0 : 1)' 'k == (c.at ? 1 : 0)' test-core-units
+exact_mutant "inline: a short literal given to a callee counts for nothing" src/g_pass_inline.c 'loops + given_literal(dst, av, ni.nargs)' 'loops + (given_literal(dst, av, ni.nargs) && false)' test-core-proofs
+exact_mutant "validator: bytes somebody writes taken for a literal" tests/gir_tv.py 'return {s: raw for s, raw in mod.data.items() if s not in lost}' 'return dict(mod.data)' test-core-proofs
+exact_mutant "ask: a function with one call of itself" src/g_pass_ask.c 'si->body, s) < CALLS' 'si->body, s) < 1' test-core-units
+exact_mutant "ask: a store before the question done twice" src/g_pass_ask.c 'return checks && (op == G_TRAPIF' 'return checks && (op == G_STORE || op == G_TRAPIF' test-core-units
+exact_mutant "ask: a volatile load done twice" src/g_pass_ask.c '(op == G_LOAD && !(ni->flags & G_NF_VOLATILE))' 'op == G_LOAD' test-core-units
+exact_mutant "ask: the way out taken for the other" src/g_pass_ask.c 'g_b_init(&in, dst, arm[1 - x->way]);' 'g_b_init(&in, dst, arm[1]);' test-core-units
+exact_mutant "ask: a question of any length" src/g_pass_ask.c '++cost > BEFORE' '(++cost > BEFORE && cost > 90)' test-core-units
+exact_mutant "ask: a way out of any length" src/g_pass_ask.c '++cost > LEAVING' '(++cost > LEAVING && cost > 90)' test-core-units
+exact_mutant "ask: asked again in every round" src/g_pass_ask.c '|| was_asked(src, n)) return G_OK;' '|| (was_asked(src, n) && false)) return G_OK;' test-core-units
+exact_mutant "ask: a call behind an if asked again" src/g_pass_ask.c 'if (last != G_NONE) return node(m, last)->op == G_IF;' 'if (last != G_NONE) return false;' test-core-units
+exact_mutant "ask: values given to more than a return" src/g_pass_ask.c '&& q->next != G_NONE && node(m, q->next)->op == G_RETURN' '&& q->next != G_NONE' test-core-units
+exact_mutant "ask: the call goes on from before the checks" src/g_pass_ask.c 'av[ni->nargs - 1] = x->state;' '' test-core-units
+exact_mutant "passes: one that runs once runs again" src/g_pass.c 'if (i < once) continue;' 'if (i < once && false) continue;' test-core-units
+exact_mutant "validator: a store before the question done twice" tests/gir_tv.py '"trunc", "bitcast", "addo", "subo", "mulo", "fact", "trapif", "load"}' '"trunc", "bitcast", "addo", "subo", "mulo", "fact", "trapif", "load", "store"}' test-core-proofs
+exact_mutant "merge: a counter kept for what nobody asks for" src/g_pass_merge.c 'if (!wanted) continue;' '(void)wanted;' test-core-units
+exact_mutant "validator: a condition that may hold taken for false" tests/gir_tv.py 'if z3.is_false(when):' 'if not z3.is_true(when):' test-core-proofs
+exact_mutant "validator: a guess of a product taken for shown" tests/gir_tv.py 'any(g is p for p in products) and by_cases(clear(c), clear(when))' 'any(g is p for p in products)' test-core-proofs
 exact_mutant "order: a sum taken for one that does not go round" src/g_pass_order.c 'if (!sure && (down ? lowest(x, a) < k : highest(x, a) > top - k)) return G_OK;' '' test-core-units
 exact_mutant "order: a sum of two taken for one that does not go round" src/g_pass_order.c 'if (!sure && (ha > top || hb > top - ha)) return G_OK;' '' test-core-units
 exact_mutant "order: a difference taken for one that does not go round" src/g_pass_order.c 'if (!sure && !known(x, b, a, 0)) return G_OK;' '' test-core-units
@@ -1348,6 +1412,11 @@ exact_mutant "no libc: memset that writes past the end" src/rt/memset_x86-64.s '
 exact_mutant "no libc: memcpy that reads 8 bytes where 5 are" src/rt/memcpy_x86-64.s '	movl (%rsi), %ecx' '	movq (%rsi), %rcx' test-none-mem-x86-64
 exact_mutant "no libc, aarch64: the sixth argument of a system call forgotten" src/rt/floor_aarch64.s '	mov x5, x6' '	mov x5, xzr' test-rt-aarch64
 exact_mutant "no libc, aarch64: the environment one word late" src/rt/start-none_aarch64.s '	add x2, x2, #8' '	add x2, x2, #16' test-rt-aarch64
+exact_mutant "no libc: memmove always from the front" src/rt/memmove_x86-64.s '	jb .Lback' '	nop' test-none-mem-x86-64
+exact_mutant "no libc: memmove that writes the front before the rounds" src/rt/memmove_x86-64.s '	leaq 16(%rdi), %rcx' '	leaq 16(%rdi), %rcx; movups %xmm0, (%rdi); movups %xmm2, 16(%rdi)' test-none-mem-x86-64
+exact_mutant "no libc, aarch64: memmove from the back one round short" src/rt/memmove_aarch64.s '	add x6, x0, #64' '	add x6, x0, #128' test-none-mem-aarch64
+exact_mutant "no libc, Windows: memmove from the back for what lies before" src/rt/memmove_x86-64-windows.s '	jb .Lback' '	jae .Lback' test-none-mem-x86-64-windows
+exact_mutant "no libc: memmove left out of the library" src/lowend_main.c '        if (none) parts[n++] = PART("memmove.o", "memmove", rt_memmove_x86_64, nullptr);' '' test-rt-x86-64
 exact_mutant "no libc, aarch64: memcpy that stops a round early" src/rt/memcpy_aarch64.s '	sub x6, x4, #64' '	sub x6, x4, #128' test-none-mem-aarch64
 exact_mutant "no libc, aarch64: memcpy that reads 8 bytes where 5 are" src/rt/memcpy_aarch64.s '	ldr w5, [x1]' '	ldr x5, [x1]' test-none-mem-aarch64
 exact_mutant "no libc, aarch64: memset that writes past the end" src/rt/memset_aarch64.s '	sub x6, x4, #64' '	sub x6, x4, #48' test-none-mem-aarch64
@@ -1379,6 +1448,31 @@ exact_mutant "Windows host: backslashes before a quote left as they are" src/o_h
 exact_mutant "Windows host: tools given the caller's environment" src/o_host.c 'CREATE_UNICODE_ENVIRONMENT, env, nullptr' 'CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr' test-win-host
 exact_mutant "Windows host: a relative entry of PATH searched" src/o_host.c "return (letter(p[0]) && p[1] == ':'" "return p[0] != ';' || (letter(p[0]) && p[1] == ':'" test-win-host
 exact_mutant "Windows host: line ends of two bytes" src/o_host.c '    (void)_setmode(_fileno(stdout), _O_BINARY);' '' test-win-host
+
+# The frame made late (src/l_late.c).
+exact_mutant "late: a value left where the entry overwrites it" src/l_late.c 'if (in->op != M_OP_ARGS && (def & bit(src))) return false;' '' test-isel
+exact_mutant "late: a register a bare block uses taken for another value" src/l_late.c '    uint64_t taken = named;' '    uint64_t taken = 0;
+    (void)named;' test-isel
+exact_mutant "late: two values in one register" src/l_late.c 'else as[c] = (uint8_t)r, taken |= bit(r);' 'else as[c] = (uint8_t)r;' test-isel
+exact_mutant "late: a value not moved back where the frame is made" src/l_late.c 'if (x.bares[b] && !before(&x, f, keeps, b)) put_back(&x, m, b, later[b], as, false);' ';' test-isel
+exact_mutant "late: a value not moved back before a jump" src/l_late.c '        put_back(&x, m, b, set, as, true);' '' test-isel
+exact_mutant "late: a parameter told to be where it was" src/l_late.c 'l->index = as[l->index];' '(void)0;' test-isel
+exact_mutant "late: a block after a framed one taken for bare" src/l_late.c 'if (s != M_NONE && !x->framed[s]) x->framed[s] = more = true;' '(void)s;' test-isel
+exact_mutant "late: a call in a bare block" src/l_late.c 'x.needs[b] = x.is[b].calls || x.is[b].slots' 'x.needs[b] = x.is[b].slots' test-isel
+exact_mutant "late: nothing gained and done all the same" src/l_late.c '    if (!gains || frames > MOST_FRAMES) return G_OK;' '    if (frames > MOST_FRAMES) return G_OK;' test-isel
+exact_mutant "late: a call in a bare block not refused" src/l_late.c '(x.is[b].calls || x.is[b].slots || ((x.is[b].names & keeps) && !bk->makes))' '(x.is[b].slots || ((x.is[b].names & keeps) && !bk->makes))' test-x64
+exact_mutant "late: a register to give back named in a bare block not refused" src/l_late.c '((x.is[b].names & keeps) && !bk->makes)' 'false' test-x64
+exact_mutant "late: a bare block after a framed one not refused" src/l_late.c 'if (bk->bare && x.framed[b]) *why' 'if (false) *why' test-x64
+exact_mutant "late: the copy of a trap's call not gone to" src/l_x64_frame.c 'late.twin[o->reg]) o->reg = twins[o->reg];' 'late.twin[o->reg]) o->reg += 0;' test-isel
+exact_mutant "late: a trap's call with the stack off 16" src/l_x64_frame.c '            if (head == L_AT_LIGHT) light(x, at);
+            else prologue(x, at);' '            (void)light;
+            if (head != L_AT_LIGHT) prologue(x, at);' test-isel
+exact_mutant "late: the frame after what is moved into its registers" src/l_x64_frame.c '(in->next == M_NONE || l_late_names(x->f2, in, keeps(x)))' '(in->next == M_NONE)' test-isel
+exact_mutant "late: a frame taken down that was not made" src/l_x64_frame.c 'if (d && (d->flags & M_IF_RET) && !bk->bare) epilogue' 'if (d && (d->flags & M_IF_RET)) epilogue' test-isel
+exact_mutant "late, aarch64: a frame taken down that was not made" src/l_a64_frame.c 'if (d && (d->flags & M_IF_RET) && !bk->bare) epilogue' 'if (d && (d->flags & M_IF_RET)) epilogue' test-isel
+exact_mutant "late, aarch64: the frame after what is moved into its registers" src/l_a64_frame.c '(in->next == M_NONE || l_late_names(x->f2, in, KEEPS))' '(in->next == M_NONE)' test-isel
+exact_mutant "late: the unwinder not told a block has no frame" src/l_asm.c 'const knows want = m_func_block(f, b)->bare ? KNOWS_BARE : KNOWS_BODY;' 'const knows want = KNOWS_BODY;' test-isel
+exact_mutant "late: the unwinder not told a block has a frame" src/l_asm.c '            put_knows(w, f, now, want);' '            if (want == KNOWS_BARE) put_knows(w, f, now, want);' test-isel
 
 # What lowend writes may not depend on the compiler that built it.
 fresh; sed -i 's#uint32_t kh = kreg(x, 8, c->hi);#//#; s#bind2(x, res, kreg(x, 8, c->lo), kh);#bind2(x, res, kreg(x, 8, c->lo), kreg(x, 8, c->hi));#' "$tmp/t/src/l_x64.c"

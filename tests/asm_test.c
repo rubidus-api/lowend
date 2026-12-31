@@ -283,7 +283,7 @@ int main(int argc, char **argv) {
         g_memsink_init(&out, &a);
         m_func *arr[1] = {f};
         const char *why = nullptr;
-        CHECK(l_asm(l_x64_backend(), &g, &m, arr, nullptr, nullptr, nullptr, &a, &out.sink, &why) == G_OK && why == nullptr);
+        CHECK(l_asm(l_x64_backend(), &g, &m, arr, nullptr, nullptr, nullptr, 0, &a, &out.sink, &why) == G_OK && why == nullptr);
         g_putn(&out.sink, "", 1);
         CHECK(strstr(out.data, "\tmovl %eax, %eax\n") != nullptr);
         CHECK(strstr(out.data, "\tmovq %rax, %rax\n") == nullptr);

@@ -259,6 +259,16 @@ static void test_pipeline_basics(void) {
         g_mod_free(&m);
     }
     {
+        g_mod m; /* a pass that runs once is not asked again; the next one waits for it as for any other */
+        CHECK(load_text(&m, src));
+        const g_pass list[] = {{"flip", false, pass_flip, G_PASS_ONCE}, {"again", false, pass_flip, G_PASS_ONCE}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 2, &opts, nullptr, &st) == G_OK);
+        CHECK(!st.hit_limit && st.rounds == 3 && st.runs == 2 && st.changed_runs == 2);
+        g_mod_free(&m);
+    }
+    {
         g_mod m;
         CHECK(load_text(&m, src));
         g_arena a; g_arena_init(&a, 0);
@@ -328,7 +338,7 @@ static void test_shapes_and_invariance(void) {
         /* Reverse pass order must converge identically */
         g_mod mr;
         CHECK(load_text(&mr, shapes[i]));
-        const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"apart", false, g_pass_apart, G_PASS_SETTLED}, {"sets", false, g_pass_sets, G_PASS_SETTLED}, {"order", true, g_pass_order, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"strength", false, g_pass_strength, G_PASS_SETTLED}, {"count", false, g_pass_count, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"late", false, g_pass_late, G_PASS_AFTER}, {"facts", false, g_pass_facts, G_PASS_LAST}};
+        const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"apart", false, g_pass_apart, G_PASS_SETTLED}, {"sets", false, g_pass_sets, G_PASS_SETTLED}, {"order", true, g_pass_order, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"walk", false, g_pass_walk, G_PASS_ASIDE}, {"literal", false, g_pass_literal, G_PASS_SETTLED}, {"strength", false, g_pass_strength, G_PASS_SETTLED}, {"count", false, g_pass_count, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"ask", false, g_pass_ask, G_PASS_ONCE}, {"late", false, g_pass_late, G_PASS_AFTER}, {"facts", false, g_pass_facts, G_PASS_LAST}};
         g_pass_opts ro = {.opt_level = 1, .verify_each = true};
         CHECK(g_pass_run_list(&mr, rev, sizeof rev / sizeof rev[0], &ro, nullptr, &st) == G_OK && !st.hit_limit);
         char *rtxt = print_mod_str(&mr, nullptr);
@@ -575,7 +585,7 @@ static void test_fuzz_and_golden(const char *examples_path) {
         {
             g_mod mr;
             CHECK(load_text(&mr, src));
-            const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"apart", false, g_pass_apart, G_PASS_SETTLED}, {"sets", false, g_pass_sets, G_PASS_SETTLED}, {"order", true, g_pass_order, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"strength", false, g_pass_strength, G_PASS_SETTLED}, {"count", false, g_pass_count, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"late", false, g_pass_late, G_PASS_AFTER}, {"facts", false, g_pass_facts, G_PASS_LAST}};
+            const g_pass rev[] = {{"divc", false, g_pass_div, false}, {"checks", true, g_pass_checks, false}, {"loads", false, g_pass_loads, false}, {"mem", false, g_pass_mem, false}, {"aegraph", false, g_pass_aegraph, false}, {"merge", false, g_pass_merge, false}, {"inline", false, g_pass_inline, G_PASS_SETTLED}, {"apart", false, g_pass_apart, G_PASS_SETTLED}, {"sets", false, g_pass_sets, G_PASS_SETTLED}, {"order", true, g_pass_order, G_PASS_SETTLED}, {"skip", false, g_pass_skip, G_PASS_SETTLED}, {"walk", false, g_pass_walk, G_PASS_ASIDE}, {"literal", false, g_pass_literal, G_PASS_SETTLED}, {"strength", false, g_pass_strength, G_PASS_SETTLED}, {"count", false, g_pass_count, G_PASS_SETTLED}, {"fill", false, g_pass_fill, G_PASS_SETTLED}, {"short", false, g_pass_short, G_PASS_LAST}, {"ask", false, g_pass_ask, G_PASS_ONCE}, {"late", false, g_pass_late, G_PASS_AFTER}, {"facts", false, g_pass_facts, G_PASS_LAST}};
             g_pass_opts ro = {.opt_level = 1, .verify_each = true};
             CHECK(g_pass_run_list(&mr, rev, sizeof rev / sizeof rev[0], &ro, nullptr, &st) == G_OK && !st.hit_limit);
             char *tr = print_mod_str(&mr, nullptr);
@@ -588,6 +598,152 @@ static void test_fuzz_and_golden(const char *examples_path) {
         }
         free(src); free(t1); free(t2);
         g_mod_free(&orig); g_mod_free(&m1); g_mod_free(&m2);
+    }
+}
+
+/* ---- the same text or not --------------------------------------------------------------- */
+
+static bool same_text(const g_mod *a, const g_mod *b) {
+    char *x = print_mod_str(a, nullptr), *y = print_mod_str(b, nullptr);
+    CHECK(x != nullptr && y != nullptr);
+    const bool same = x && y && strcmp(x, y) == 0;
+    free(x), free(y);
+    return same;
+}
+
+/* Changes one thing of the module, whatever becomes of it as a program: every number stays in range. */
+static void change_one(g_mod *m, uint64_t *r) {
+#define PICK(n) (*r = *r * 6364136223846793005u + 1442695040888963407u, (uint32_t)((*r >> 33) % (n)))
+    g_nodeinfo *n = g_mod_node(m, (g_node){PICK(m->nodes.len)});
+    const uint32_t k = PICK(256);
+    switch (PICK(17)) {
+    case 0: n->sub ^= 1; break;
+    case 1: n->flags ^= (uint8_t)(1u << (k % 3)); break;
+    case 2: if (n->nargs) *(uint32_t *)g_vec_at(&m->args, n->args + k % n->nargs) = PICK(m->vals.len); break;
+    case 3: if (n->nargs > 1) n->nargs--; break;
+    case 4: if (n->next != G_NONE) n->next = g_mod_node(m, (g_node){n->next})->next; break;
+    case 5: if (m->consts.len) ((g_const *)g_vec_at(&m->consts, PICK(m->consts.len)))->lo ^= 1ull << (k % 64); break;
+    case 6: if (m->consts.len) ((g_const *)g_vec_at(&m->consts, PICK(m->consts.len)))->hi ^= 1; break;
+    case 7: if (n->nres) g_mod_val(m, (g_val){n->res + k % n->nres})->ty = (uint8_t)(1 + k % (G_TY_COUNT - 1)); break;
+    case 8: if (n->op == G_LOAD || n->op == G_STORE) n->aux *= 2; else if (n->op == G_CONST) n->aux = PICK(m->consts.len); break;
+    case 9: n->loc = m->locs.len ? PICK(m->locs.len) : G_NONE; break;
+    case 10: if (m->locs.len) ((g_locinfo *)g_vec_at(&m->locs, PICK(m->locs.len)))->line ^= 1; break;
+    case 11: if (m->traps.len) g_mod_trapinfo(m, (g_trap){PICK(m->traps.len)})->exit_value ^= 1; break;
+    case 12: { g_syminfo *s = g_mod_sym(m, (g_sym){PICK(m->syms.len)}); if (s->kind == G_SK_FUNC) s->exported ^= 1; else if (s->kind == G_SK_DATA) s->align *= 2; break; }
+    case 13: if (n->nsub) { g_regioninfo *g = g_mod_rgn(m, (g_region){n->sub_rgn}); if (g->nparams) g_mod_val(m, (g_val){g->params})->ty = G_TY_F32; } break;
+    case 14: if (m->structs.len) g_mod_structinfo(m, (g_struct){PICK(m->structs.len)})->align *= 2; break;
+    case 15: if (m->facts.len) ((g_factinfo *)g_vec_at(&m->facts, PICK(m->facts.len)))->cert ^= 1; break;
+    case 16: if (n->ty == G_TY_I32 && n->op == G_CONST) n->ty = G_TY_I16; break;
+    }
+#undef PICK
+}
+
+/* g_pass_same_text says what the two texts say, for one module numbered in two ways and for one with something changed. */
+static void test_same(const char *examples_path) {
+    char *golden = nullptr;
+    FILE *f = examples_path ? fopen(examples_path, "rb") : nullptr;
+    if (f) {
+        golden = calloc(1, 1 << 20);
+        CHECK(golden != nullptr && fread(golden, 1, (1 << 20) - 1, f) > 0 && feof(f));
+        fclose(f);
+    }
+    uint64_t r = 7;
+    uint32_t same = 0, other = 0;
+    for (uint64_t seed = 0; seed <= 60; seed++) {
+        g_mod m, o;
+        const g_gen_opts opts = {.max_funcs = 3, .max_stmts = 6, .max_depth = 3, .lanes = seed > 40};
+        if (seed == 0 && !golden) continue;
+        if (seed == 0) CHECK(load_text(&m, golden));
+        else CHECK(g_gen_mod(&m, seed, &opts, nullptr) == G_OK);
+        if (seed % 2 == 1) { g_pass_stats st; run_opt_default(&m, &st); }
+        char *text = print_mod_str(&m, nullptr);
+        bool yes = false;
+        CHECK(text != nullptr && load_text(&o, text));
+        CHECK(g_pass_same_text(&m, &o, &yes) == G_OK && yes);
+        g_mod_free(&m);
+        for (uint32_t k = 0; k < (seed ? 60u : 600u); k++) {
+            g_mod c;
+            if (!load_text(&c, text)) { CHECK(false); break; }
+            change_one(&c, &r);
+            const bool want = same_text(&o, &c);
+            CHECK(g_pass_same_text(&o, &c, &yes) == G_OK);
+            if (yes != want) fprintf(stderr, "pass_test: same text: seed %llu, change %u: %d, want %d\n", (unsigned long long)seed, k, yes, want);
+            CHECK(yes == want);
+            CHECK(g_pass_same_text(&c, &o, &yes) == G_OK && yes == want);
+            want ? same++ : other++;
+            g_mod_free(&c);
+        }
+        free(text);
+        g_mod_free(&o);
+    }
+    CHECK(same > 100 && other > 1000);
+    free(golden);
+    { /* a value of the function before has no name in the next one, and is not the same as the one that has */
+        g_mod m, o;
+        static const char two[] = "gir 1 ptrbits=64\nfunc @a(%0: i64, $1) -> (i64, st) {\n  return %0, $1\n}\nfunc @b(%0: i64, $1) -> (i64, st) {\n  return %0, $1\n}\n";
+        CHECK(load_text(&m, two) && load_text(&o, two));
+        const g_regioninfo *a = g_mod_rgn(&m, (g_region){g_mod_sym(&m, (g_sym){0})->body}), *b = g_mod_rgn(&m, (g_region){g_mod_sym(&m, (g_sym){1})->body});
+        *(uint32_t *)g_vec_at(&m.args, g_mod_node(&m, (g_node){b->first})->args) = a->params;
+        char *text = print_mod_str(&m, nullptr);
+        bool yes = true;
+        CHECK(text != nullptr && strstr(text, "return %?") != nullptr);
+        CHECK(g_pass_same_text(&m, &o, &yes) == G_OK && !yes);
+        free(text);
+        g_mod_free(&m), g_mod_free(&o);
+    }
+}
+
+/* A function is rewritten alike wherever it stands: its numbers begin elsewhere, others lie around them. */
+static void test_place_in_module(void) {
+    for (uint64_t seed = 300; seed < 340; seed++) {
+        g_mod m;
+        const g_gen_opts opts = {.max_funcs = 1, .max_stmts = 8, .max_depth = 3};
+        CHECK(g_gen_mod(&m, seed, &opts, nullptr) == G_OK);
+        char *text = print_mod_str(&m, nullptr);
+        g_mod_free(&m);
+        const char *at = text ? strstr(text, "func @") : nullptr;
+        CHECK(at != nullptr);
+        if (!at) { free(text); continue; }
+        const char *paren = strchr(at, '(');
+        const size_t head = (size_t)(at - text), len = strlen(text);
+        char *all = calloc(1, len * 3 + 64), *w = all;
+        w += sprintf(w, "%.*s", (int)head, text);
+        for (int k = 0; k < 3; k++) w += sprintf(w, "func @w%d%s\n", k, paren);
+        const g_pass_opts no_inline = {.opt_level = 1, .disabled = (const char *const[]){"inline"}, .ndisabled = 1, .verify_each = true};
+        CHECK(load_text(&m, all) && g_pass_run(&m, &no_inline, nullptr, nullptr) == G_OK);
+        char *out = print_mod_str(&m, nullptr);
+        const char *body[3] = {nullptr, nullptr, nullptr};
+        size_t blen[3] = {0, 0, 0};
+        for (int k = 0; k < 3 && out; k++) {
+            char name[16];
+            snprintf(name, sizeof name, "func @w%d(", k);
+            const char *b = strstr(out, name);
+            if (!b) continue;
+            body[k] = b + strlen(name);
+            const char *end = strstr(body[k], "\n}\n");
+            blen[k] = end ? (size_t)(end - body[k]) : 0;
+        }
+        CHECK(blen[0] > 0 && blen[0] == blen[1] && blen[0] == blen[2] && memcmp(body[0], body[1], blen[0]) == 0 && memcmp(body[0], body[2], blen[0]) == 0);
+        free(out), free(all), free(text);
+        g_mod_free(&m);
+    }
+    { /* mem looks into every region of the function, the first by number and the last: a dead store goes from both arms */
+        g_mod m;
+        static const char arms[] =
+            "gir 1 ptrbits=64\nfunc @f(%c: i1, %x: i64, %i: i64, $s) -> (i64, st) {\n  %o: ptr, $a = slot $s size=16 align=8\n"
+            "  %p: ptr = ptradd %o, %i\n"
+            "  $b = if %c {\n    $1 = store %o, %i, $a align=8\n    $2 = store %o, %x, $1 align=8\n    yield $2\n"
+            "  } else {\n    $3 = store %o, %i, $a align=8\n    $4 = store %o, %x, $3 align=8\n    yield $4\n  }\n"
+            "  %r: i64, $e = load %p, $b align=1\n  return %r, $e\n}\n";
+        bool changed = false;
+        CHECK(load_text(&m, arms) && g_pass_mem(&m, &changed) == G_OK && changed);
+        char *out = print_mod_str(&m, nullptr);
+        const char *other = out ? strstr(out, "else") : nullptr;
+        uint32_t first = 0, last = 0;
+        for (const char *q = out; other && (q = strstr(q, "= store ")) != nullptr; q++) q < other ? first++ : last++;
+        CHECK(first == 1 && last == 1);
+        free(out);
+        g_mod_free(&m);
     }
 }
 
@@ -1546,7 +1702,7 @@ static void count_merges(const g_mod *m, uint32_t *params, uint32_t *results) {
 
 static void merge_case(const char *body, uint32_t params, uint32_t results) {
     char text[4000];
-    snprintf(text, sizeof text, "gir 1 ptrbits=64\nfunc @f(%%a: i64, %%b: i64, $s) -> (i64, st) {\n  %%z: i64 = const 0\n  %%o: i64 = const 1\n%s}\n", body);
+    snprintf(text, sizeof text, "gir 1 ptrbits=64\ntrap 1 \"never\" exit=1\nfunc @f(%%a: i64, %%b: i64, $s) -> (i64, st) {\n  %%z: i64 = const 0\n  %%o: i64 = const 1\n%s}\n", body);
     g_mod orig, m;
     bool ok = load_text(&orig, text) && load_text(&m, text);
     CHECK(ok);
@@ -1577,6 +1733,12 @@ static void test_merge(void) {
     merge_case(ROUND("    %x: i64 = if %c {\n      yield %p\n    } else {\n      yield %p\n    }\n", "%b", "%i, %p", "%x"), 1, 1); /* through an if */
     merge_case(ROUND("    %x: i64 = if %c {\n      yield %p\n    } else {\n      yield %o\n    }\n", "%b", "%i, %p", "%x"), 2, 3); /* one arm gives another: run with a >= 1 both ways differ in name only */
     merge_case(ROUND("    %x: i64 = block {\n      %y: i64 = add %b, %z\n      yield %y\n    }\n", "%b", "%i, %p", "%x"), 2, 3); /* made in the block */
+    /* a counter that only counts goes with what is made of it, unless something asks for that */
+    merge_case(ROUND("    %t: i64 = shl %p, %o\n    %x: i64 = add %t, %o\n", "%b", "%i, %a", "%x"), 1, 1);
+    merge_case(ROUND("    %t: i64 = shl %p, %o\n    %x: i64 = add %t, %o\n", "%b", "%i, %p", "%x"), 2, 2);
+    merge_case(ROUND("    %x: i64 = if %c {\n      %t: i64 = add %p, %o\n      yield %t\n    } else {\n      yield %b\n    }\n", "%b", "%i, %a", "%x"), 1, 1);
+    merge_case("  %r: i64, $e = loop (%i: i64 = %z, %p: i64 = %b, $l = $s) {\n    %c: i1 = icmp.ult %i, %a\n    if %c {\n      yield\n    } else {\n      exit 1, %i, $l\n    }\n"
+               "    %j: i64 = add %i, %o\n    %h: i64 = add %p, %o\n    %t: i1 = icmp.eq %h, %z\n    $k = trapif %t, $l code=1\n    next %j, %h, $k\n  }\n  return %r, $e\n", 2, 1); /* a check asks */
 #undef ROUND
     /* round two loops: neither ever changes it, each has it from the other */
     merge_case("  %r: i64, $e = loop (%i: i64 = %z, %p: i64 = %b, $l = $s) {\n    %k: i64, $m = loop (%h: i64 = %p, %g: i64 = %z, $n = $l) {\n"
@@ -1980,6 +2142,190 @@ static void test_loops(void) {
     }
 }
 
+/* The pass "walk" on a loop over 512 bytes about %p, %x rounds from %row = %y - 5: `want`: how many pointers walk. */
+static void test_walk(void) {
+    static const struct { const char *what, *body; uint32_t want; } t[] = {
+#define LOOP2(from, step, in) "%r: i64, $r = loop (%i: i64 = " from ", %a: i64 = %y, $l = $s) {\n%d: i1 = icmp.uge %i, %x\nif %d {\nexit 1, %a, $l\n} else {\nyield\n}\n" in "%n: i64 = " step "\nnext %n, %b, $k\n}\n"
+#define LOOP(in) LOOP2("%zero", "add %i, %one", in)
+#define AT(q, sum, by) "%t" q ": i64 = " sum "\n%u" q ": i64 = shl %t" q ", " by "\n%q" q ": ptr = ptradd %p, %u" q "\n"
+#define TAKE "%v: i64, $k = load %q1, $l align=1\n%m: i64 = mul %a, %five\n%b: i64 = xor %m, %v\n"
+        {"a row", LOOP(AT("1", "add %row, %i", "%three") TAKE), 1},
+        {"the counter first", LOOP(AT("1", "add %i, %row", "%three") TAKE), 1},
+        {"words of four bytes", LOOP(AT("1", "add %row, %i", "%two") TAKE), 1},
+        {"from two on", LOOP2("%two", "add %i, %one", AT("1", "add %row, %i", "%three") TAKE), 1},
+        {"by three", LOOP2("%zero", "add %i, %three", AT("1", "add %row, %i", "%three") TAKE), 1},
+        {"by what is known before", LOOP2("%zero", "add %by, %i", AT("1", "add %row, %i", "%two") TAKE), 1},
+        {"back", LOOP2("%two", "add %i, %back", AT("1", "add %row, %i", "%three") TAKE), 1},
+        {"by what the loop makes", LOOP2("%one", "add %i, %i", AT("1", "add %row, %i", "%three") TAKE), 0},
+        {"no sum", LOOP("%u1: i64 = shl %i, %three\n%q1: ptr = ptradd %p, %u1\n" TAKE), 0},
+        {"a sum with a constant", LOOP(AT("1", "add %five, %i", "%three") TAKE), 0},
+        {"a row the loop changes", LOOP("%w: i64 = and %a, %three\n" AT("1", "add %w, %i", "%three") TAKE), 0},
+        {"bytes", LOOP("%t1: i64 = add %row, %i\n%q1: ptr = ptradd %p, %t1\n" TAKE), 0},
+        {"a sum asked for besides", LOOP(AT("1", "add %row, %i", "%three") "%v: i64, $k = load %q1, $l align=1\n%b: i64 = xor %t1, %v\n"), 0},
+        {"a place asked for besides", LOOP(AT("1", "add %row, %i", "%three") "%v: i64, $k = load %q1, $l align=1\n%b: i64 = xor %u1, %v\n"), 0},
+        {"not in every round", LOOP("%b: i64, $k = if %c0 {\n" AT("1", "add %row, %i", "%three") "%v: i64, $h = load %q1, $l align=1\nyield %v, $h\n} else {\nyield %a, $l\n}\n"), 0},
+        {"gone past now and then", LOOP("%b: i64, $k = block {\n%c: i1 = icmp.eq %i, %three\nif %c {\nexit 1, %a, $l\n} else {\nyield\n}\n" AT("1", "add %row, %i", "%three") "%v: i64, $h = load %q1, $l align=1\nyield %v, $h\n}\n"), 0},
+        {"in a block every round passes", LOOP("%b: i64, $k = block {\n" AT("1", "add %row, %i", "%three") "%v: i64, $h = load %q1, $l align=1\nyield %v, $h\n}\n"), 1},
+        {"a load and a store", LOOP(AT("1", "add %row, %i", "%three") AT("2", "add %y, %i", "%three") "%v: i64, $h = load %q1, $l align=1\n%b: i64 = xor %a, %v\n$k = store %q2, %b, $h align=1\n"), 2},
+        {"six: five walk, for the loop then carries seven values", LOOP(AT("1", "add %row, %i", "%three") AT("2", "add %y, %i", "%three") AT("3", "add %x, %i", "%three") AT("4", "add %row, %i", "%two") AT("5", "add %y, %i", "%two") AT("6", "add %x, %i", "%two")
+            "%v: i64, $1 = load %q1, $l align=1\n%w: i64, $2 = load %q2, $1 align=1\n%e: i64, $3 = load %q3, $2 align=1\n%f: i64, $4 = load %q4, $3 align=1\n%g: i64, $5 = load %q5, $4 align=1\n%g6: i64, $k = load %q6, $5 align=1\n"
+            "%h1: i64 = mul %v, %w\n%h2: i64 = xor %e, %f\n%h3: i64 = mul %h2, %g\n%h4: i64 = add %h1, %h3\n%h5: i64 = mul %h4, %g6\n%b: i64 = xor %a, %h5\n"), 5},
+        {"a loop around another", LOOP(AT("1", "add %row, %i", "%three") "%v: i64, $h = load %q1, $l align=1\n%b: i64, $k = loop (%g: i64 = %zero, $o = $h) {\n%w: i1 = icmp.uge %g, %three\nif %w {\nexit 1, %v, $o\n} else {\nyield\n}\n%f: i64 = add %g, %one\nnext %f, $o\n}\n"), 0},
+#undef TAKE
+#undef AT
+#undef LOOP
+#undef LOOP2
+    };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[8192];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\nfunc @f(%%x: i64, %%y: i64, $s0) -> (i64, st) {\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%two: i64 = const 2\n%%three: i64 = const 3\n%%five: i64 = const 5\n"
+                 "%%back: i64 = const -1\n%%mid: i64 = const 176\n%%len: i64 = const 512\n%%k31: i64 = const 31\n%%row: i64 = sub %%y, %%five\n%%by: i64 = add %%y, %%one\n%%c0: i1 = icmp.ult %%x, %%y\n"
+                 "%%o: ptr, $a = slot $s0 size=512 align=8\n$s = loop (%%z: i64 = %%zero, $f = $a) {\n%%e0: i1 = icmp.uge %%z, %%len\nif %%e0 {\nexit 1, $f\n} else {\nyield\n}\n"
+                 "%%z1: ptr = ptradd %%o, %%z\n%%z2: i64 = mul %%z, %%k31\n%%z3: i8 = trunc %%z2\n$z4 = store %%z1, %%z3, $f align=1\n%%z5: i64 = add %%z, %%one\nnext %%z5, $z4\n}\n"
+                 "%%p: ptr = ptradd %%o, %%mid\n%sreturn %%r, $r\n}\n", t[k].body);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: walk: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"walk", false, g_pass_walk, G_PASS_ASIDE}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        uint32_t walking = 0;
+        for (uint32_t n = 0; n < m.nodes.len; n++) {
+            const g_nodeinfo *ni = g_mod_node(&m, (g_node){n});
+            for (uint32_t j = 0; ni->op == G_NEXT && j < ni->nargs; j++) walking += g_mod_val(&m, (g_val){g_mod_arg(&m, ni, j)})->ty == G_TY_PTR;
+        }
+        if (walking != t[k].want) fprintf(stderr, "pass_test: walk: %s: %u pointers, want %u\n", t[k].what, walking, t[k].want);
+        CHECK(walking == t[k].want);
+        for (uint64_t x = 0; x < 12; x++)
+            for (uint64_t y = 0; y < 12; y++) {
+                const uint64_t want = run1(&orig, "f", x, y), got = run1(&m, "f", x, y);
+                if (got != want) fprintf(stderr, "pass_test: walk: %s: x %llu y %llu\n", t[k].what, (unsigned long long)x, (unsigned long long)y);
+                CHECK(got == want && want != ~0ull);
+            }
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
+/* The pass "literal" on a loop over the bytes of @w (3, 5, 7, 250), %a and %b given: the loops and the loads left in @f. */
+static void test_literal(void) {
+    static const struct { const char *what, *decls, *body; uint32_t loops, loads; } t[] = {
+#define LOOP3(n, in, next) "%r: i64, $r = loop (%i: i64 = %zero, %x: i64 = %a, $l = $s) {\n%d: i1 = icmp.uge %i, " n "\nif %d {\nexit 1, %x, $l\n} else {\nyield\n}\n" in "%j: i64 = add %i, %one\nnext %j, %y, " next "\n}\n"
+#define READ "%q: ptr = ptradd %w, %i\n%v: i8, $m = load %q, $l align=1\n%u: i64 = zext %v\n%h: i64 = mul %x, %five\n%y: i64 = add %h, %u\n"
+#define PLAIN LOOP3("%four", READ, "$m")
+        /* the last round is a copy too, up to where it ends: the load behind that, past the bytes, is never reached */
+        {"a loop over all of it", "", PLAIN, 0, 1},
+        {"no round at all", "", LOOP3("%zero", READ, "$m"), 1, 1},
+        {"one round", "", LOOP3("%one", READ, "$m"), 0, 0},
+        {"left before the end", "", LOOP3("%four", READ "%c: i1 = icmp.eq %u, %b\nif %c {\nexit 1, %i, $m\n} else {\nyield\n}\n", "$m"), 0, 1},
+        {"a round more than there are bytes", "", LOOP3("%five", "%i3: i64 = and %i, %three\n%q: ptr = ptradd %w, %i3\n%v: i8, $m = load %q, $l align=1\n%u: i64 = zext %v\n%y: i64 = add %x, %u\n", "$m"), 1, 1},
+        {"rounds the input decides", "", LOOP3("%b4", READ, "$m"), 1, 1},
+        {"no byte read", "", LOOP3("%four", "%y: i64 = mul %x, %five\n", "$l"), 1, 0},
+        {"more than sixteen rounds", "", LOOP3("%n17", "%e: i1 = icmp.ult %i, %four\n%y: i64, $m = if %e {\n%q: ptr = ptradd %w, %i\n%v: i8, $g = load %q, $l align=1\n%u: i64 = zext %v\nyield %u, $g\n} else {\nyield %x, $l\n}\n", "$m"), 1, 1},
+        {"one load at a known place", "", "%q: ptr = ptradd %w, %one\n%v: i16, $m = load %q, $s align=1\n%u: i64 = zext %v\n%k: i64 = add %a, %u\n%r: i64, $r = block {\nyield %k, $m\n}\n", 0, 0},
+        {"a load past the end is left", "", "%q: ptr = ptradd %w, %three\n%c: i1 = icmp.ult %a, %zero\n%r: i64, $r = if %c {\n%v: i16, $m = load %q, $s align=1\n%u: i64 = zext %v\nyield %u, $m\n} else {\nyield %a, $s\n}\n", 0, 1},
+        {"volatile", "", LOOP3("%four", "%q: ptr = ptradd %w, %i\n%v: i8, $m = load %q, $l align=1 volatile\n%u: i64 = zext %v\n%y: i64 = add %x, %u\n", "$m"), 1, 1},
+        {"another function reads it", "func @g(%p: ptr, $s) -> (i8, st) {\n%v: i8, $m = load %p, $s align=1\nreturn %v, $m\n}\nfunc @h($s) -> (i8, st) {\n%w: ptr = symaddr @w\n%v: i8, $m = call @g(%w, $s)\nreturn %v, $m\n}\n", PLAIN, 0, 1},
+        {"another function writes it", "func @g(%v: i8, $s) -> (st) {\n%w: ptr = symaddr @w\n$m = store %w, %v, $s align=1\nreturn $m\n}\n", PLAIN, 1, 1},
+        {"a function it is given to writes it", "func @g(%p: ptr, %v: i8, $s) -> (st) {\n$m = store %p, %v, $s align=1\nreturn $m\n}\nfunc @h(%v: i8, $s) -> (st) {\n%w: ptr = symaddr @w\n$m = call @g(%w, %v, $s)\nreturn $m\n}\n", PLAIN, 1, 1},
+        {"written through a pointer that walks", "func @g(%n: i64, $s) -> (st) {\n%w: ptr = symaddr @w\n%o: i64 = const 1\n%v: i8 = const 9\n$r = loop (%p: ptr = %w, %i: i64 = %n, $l = $s) {\n%c: i1 = icmp.eq %i, %o\nif %c {\nexit 1, $l\n} else {\nyield\n}\n$m = store %p, %v, $l align=1\n%q: ptr = ptradd %p, %o\n%j: i64 = sub %i, %o\nnext %q, %j, $m\n}\nreturn $r\n}\n", PLAIN, 1, 1},
+        {"written behind a sum", "func @g(%v: i8, $s) -> (st) {\n%w: ptr = symaddr @w\n%o: i64 = const 1\n%p: ptr = ptradd %w, %o\n$m = store %p, %v, $s align=1\nreturn $m\n}\n", PLAIN, 1, 1},
+        {"its address is kept somewhere", "func @g(%p: ptr, $s) -> (st) {\n%w: ptr = symaddr @w\n$m = store %p, %w, $s align=8\nreturn $m\n}\n", PLAIN, 1, 1},
+        {"its address is given back", "func @g($s) -> (ptr, st) {\n%w: ptr = symaddr @w\nreturn %w, $s\n}\n", PLAIN, 1, 1},
+        {"a C function is given it", "extern @puts(ptr, st) -> (i32, st)\nfunc @g($s) -> (st) {\n%w: ptr = symaddr @w\n%v: i32, $m = call @puts(%w, $s)\nreturn $m\n}\n", PLAIN, 1, 1},
+#undef PLAIN
+#undef READ
+#undef LOOP3
+    };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[4096];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\ndata @w x\"030507fa\" align=1\n%sfunc @f(%%a: i64, %%b: i64, $s) -> (i64, st) {\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%three: i64 = const 3\n%%four: i64 = const 4\n"
+                 "%%five: i64 = const 5\n%%n17: i64 = const 17\n%%b4: i64 = and %%b, %%three\n%%w: ptr = symaddr @w\n%sreturn %%r, $r\n}\n", t[k].decls, t[k].body);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: literal: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"literal", false, g_pass_literal, G_PASS_EVERY}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit);
+        const uint32_t loops = op_in(&m, "f", G_LOOP), loads = op_in(&m, "f", G_LOAD);
+        if (loops != t[k].loops || loads != t[k].loads) fprintf(stderr, "pass_test: literal: %s: %u loops, %u loads\n", t[k].what, loops, loads);
+        CHECK(loops == t[k].loops && loads == t[k].loads);
+        for (uint64_t a = 0; a < 6; a++)
+            for (uint64_t b = 0; b < 9; b++) {
+                const uint64_t want = run1(&orig, "f", a, b), got = run1(&m, "f", a, b);
+                if (got != want) fprintf(stderr, "pass_test: literal: %s: a %llu b %llu\n", t[k].what, (unsigned long long)a, (unsigned long long)b);
+                CHECK(got == want && want != ~0ull);
+            }
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
+/* What a function asks first, asked where it calls itself: how many calls are asked, and the same answers. */
+static void test_ask(void) {
+#define TWICE "%m: i64 = sub %a, %one\n%x: i64, $x = call @f(%m, %b, $q)\n%n: i64 = sub %a, %two\n%y: i64, $y = call @f(%n, %x, $x)\n%r: i64 = add %x, %y\nreturn %r, $y\n"
+#define SMALL(way) "%c: i1 = icmp.ult %a, %two\nif %c {\n" way "} else {\nyield\n}\n"
+#define PLAIN SMALL("%w: i64 = add %a, %b\nreturn %w, $q\n")
+#define ADD3(x, y, z) "%" x ": i64 = add %a, %b\n%" y ": i64 = mul %" x ", %b\n%" z ": i64 = xor %" y ", %a\n"
+    static const struct { const char *what, *body; uint32_t asked; } t[] = {
+        {"a question and two calls", "$q = trapif %no, $s code=1\n" PLAIN TWICE, 2},
+        {"one call", "$q = trapif %no, $s code=1\n" PLAIN "%m: i64 = sub %a, %one\n%x: i64, $x = call @f(%m, %b, $q)\nreturn %x, $x\n", 0},
+        {"the other answer ends it", "$q = trapif %no, $s code=1\n%c: i1 = icmp.uge %a, %two\nif %c {\nyield\n} else {\nreturn %b, $q\n}\n" TWICE, 2},
+        {"the way out gives the if its values", "$q = trapif %no, $s code=1\n%c: i1 = icmp.ult %a, %two\n%g: i64, %h: i64, $g = if %c {\n%w: i64 = add %a, %b\nyield %a, %w, $q\n} else {\n"
+         "%m: i64 = sub %a, %one\n%x: i64, $x = call @f(%m, %b, $q)\n%n: i64 = sub %a, %two\n%y: i64, $y = call @f(%n, %x, $x)\nyield %x, %y, $y\n}\nreturn %h, $g\n", 2},
+        {"more is done with those values", "$q = trapif %no, $s code=1\n%c: i1 = icmp.ult %a, %two\n%g: i64, $g = if %c {\nyield %a, $q\n} else {\n"
+         "%m: i64 = sub %a, %one\n%x: i64, $x = call @f(%m, %b, $q)\n%n: i64 = sub %a, %two\n%y: i64, $y = call @f(%n, %x, $x)\nyield %y, $y\n}\n%h: i64 = add %g, %b\nreturn %h, $g\n", 0},
+        {"it reads first", "%u: i64, $q = load %k, $s align=8\n%c: i1 = icmp.ult %a, %u\nif %c {\nreturn %u, $q\n} else {\nyield\n}\n" TWICE, 2},
+        {"a volatile load first", "%u: i64, $q = load %k, $s align=8 volatile\n%c: i1 = icmp.ult %a, %u\nif %c {\nreturn %u, $q\n} else {\nyield\n}\n" TWICE, 0},
+        {"it writes first", "%u: i64, $u = load %k, $s align=8\n%v: i64 = add %u, %one\n$q = store %k, %v, $u align=8\n%c: i1 = icmp.ult %a, %two\nif %c {\nreturn %v, $q\n} else {\nyield\n}\n" TWICE, 0},
+        {"it writes on the way out", "$q = trapif %no, $s code=1\n" SMALL("%u: i64, $u = load %k, $q align=8\n%v: i64 = add %u, %one\n$v = store %k, %v, $u align=8\nreturn %v, $v\n") TWICE, 0},
+        {"eight operations before", "$q = trapif %no, $s code=1\n" ADD3("e1", "e2", "e3") "%e4: i64 = add %e3, %one\n%e5: i64 = xor %e4, %e2\n" "%c: i1 = icmp.ult %a, %two\nif %c {\nreturn %e3, $q\n} else {\nyield\n}\n" TWICE, 2},
+        {"nine", "$q = trapif %no, $s code=1\n" ADD3("e1", "e2", "e3") ADD3("e4", "e5", "e6") "%c: i1 = icmp.ult %a, %two\nif %c {\nreturn %e6, $q\n} else {\nyield\n}\n" TWICE, 0},
+        {"four on the way out", "$q = trapif %no, $s code=1\n" SMALL(ADD3("e1", "e2", "e3") "%e4: i64 = add %e3, %one\nreturn %e4, $q\n") TWICE, 2},
+        {"five", "$q = trapif %no, $s code=1\n" SMALL(ADD3("e1", "e2", "e3") "%e4: i64 = add %e3, %one\n%e5: i64 = add %e4, %e1\nreturn %e5, $q\n") TWICE, 0},
+        {"calls asked already, in an arm and after an if", "$q = trapif %no, $s code=1\n" PLAIN "%m: i64 = sub %a, %one\n%n: i64 = sub %a, %two\n%d: i1 = icmp.eq %m, %two\n%x: i64, $x = if %d {\nyield %b, $q\n} else {\n%x1: i64, $x1 = call @f(%m, %b, $q)\nyield %x1, $x1\n}\n"
+         "%y: i64, $y = call @f(%n, %x, $x)\n%r: i64 = add %x, %y\n%z: i64, $z = call @f(%zero, %r, $y)\nreturn %z, $z\n", 1},
+        {"a loop comes first", "$q = loop (%i: i64 = %zero, $l = $s) {\n%e: i1 = icmp.eq %i, %two\nif %e {\nexit 1, $l\n} else {\nyield\n}\n%j: i64 = add %i, %one\nnext %j, $l\n}\n" PLAIN TWICE, 0},
+#undef ADD3
+#undef PLAIN
+#undef SMALL
+#undef TWICE
+    };
+    for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
+        char text[4096];
+        snprintf(text, sizeof text,
+                 "gir 1 ptrbits=64\ntrap 1 \"no\" exit=1\ndata @k x\"0200000000000000\" align=8\nfunc @f(%%a: i64, %%b: i64, $s) -> (i64, st) {\n%%zero: i64 = const 0\n%%one: i64 = const 1\n%%two: i64 = const 2\n"
+                 "%%lots: i64 = const 999\n%%no: i1 = icmp.eq %%a, %%lots\n%%k: ptr = symaddr @k\n%s}\n", t[k].body);
+        g_mod orig, m;
+        const bool ok = load_text(&orig, text) && load_text(&m, text);
+        CHECK(ok);
+        if (!ok) { fprintf(stderr, "pass_test: ask: %s\n", t[k].what); continue; }
+        const g_pass list[] = {{"ask", false, g_pass_ask, G_PASS_EVERY}};
+        g_pass_opts opts = {.opt_level = 1, .verify_each = true};
+        g_pass_stats st;
+        const uint32_t ifs = op_in(&m, "f", G_IF), calls = op_in(&m, "f", G_CALL);
+        /* asked once: the second round finds nothing to do */
+        CHECK(g_pass_run_list(&m, list, 1, &opts, nullptr, &st) == G_OK && !st.hit_limit && st.changed_runs == (t[k].asked > 0));
+        const uint32_t asked = op_in(&m, "f", G_IF) - ifs;
+        if (asked != t[k].asked) fprintf(stderr, "pass_test: ask: %s: %u asked\n", t[k].what, asked);
+        CHECK(asked == t[k].asked && op_in(&m, "f", G_CALL) == calls);
+        for (uint64_t a = 0; a < 8; a++)
+            for (uint64_t b = 0; b < 4; b++) {
+                const uint64_t want = run1(&orig, "f", a, b), got = run1(&m, "f", a, b);
+                if (got != want) fprintf(stderr, "pass_test: ask: %s: a %llu b %llu\n", t[k].what, (unsigned long long)a, (unsigned long long)b);
+                CHECK(got == want && want != ~0ull);
+            }
+        g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+}
+
 int main(int argc, char **argv) {
     test_pipeline_basics();
     test_shapes_and_invariance();
@@ -1994,6 +2340,9 @@ int main(int argc, char **argv) {
     test_inline_self();
     test_late();
     test_loops();
+    test_walk();
+    test_literal();
+    test_ask();
     test_overflow();
     test_checks();
     test_order();
@@ -2003,6 +2352,8 @@ int main(int argc, char **argv) {
     test_sets_all();
     test_fact_ranges();
     test_div_const();
+    test_same(argc > 1 ? argv[1] : nullptr);
+    test_place_in_module();
     test_fuzz_and_golden(argc > 1 ? argv[1] : nullptr);
     printf("pass_test: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

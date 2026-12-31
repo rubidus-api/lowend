@@ -1,0 +1,148 @@
+gir 1 ptrbits=64
+trap 1 "out of bounds" exit=101
+
+func @work(%n: i64, $s) -> (i64, st) {
+  %k: i64 = const 7
+  %r: i64 = mul %n, %k
+  return %r, $s
+}
+
+func @bare_leaf(%a: i64, %b: i64) -> (i64) export {
+  %r: i64 = add %a, %b
+  return %r
+}
+
+func @bare_trap(%a: i64, %n: i64, $s) -> (i64, st) export {
+  %out: i1 = icmp.uge %a, %n
+  $t = trapif %out, $s code=1
+  %r: i64 = add %a, %n
+  return %r, $t
+}
+
+func @late_question(%n: i64, $s) -> (i64, st) export {
+  %two: i64 = const 2
+  %small: i1 = icmp.ult %n, %two
+  if %small {
+    return %n, $s
+  } else {
+    yield
+  }
+  %w: i64, $w = call @work(%n, $s)
+  %r: i64 = add %w, %n
+  return %r, $w
+}
+
+func @late_twin(%n: i64, %m: i64, $s) -> (i64, st) export {
+  %two: i64 = const 2
+  %out: i1 = icmp.ugt %m, %n
+  $t = trapif %out, $s code=1
+  %small: i1 = icmp.ult %n, %two
+  if %small {
+    return %n, $t
+  } else {
+    yield
+  }
+  %w: i64, $w = call @work(%n, $t)
+  %big: i1 = icmp.ugt %w, %m
+  %not: i1 = icmp.eq %big, %small
+  $u = trapif %not, $w code=1
+  %r: i64 = add %w, %m
+  return %r, $u
+}
+
+func @late_loop(%n: i64, %m: i64, $s) -> (i64, st) export {
+  %z: i64 = const 0
+  %one: i64 = const 1
+  %none: i1 = icmp.eq %n, %z
+  if %none {
+    return %m, $s
+  } else {
+    yield
+  }
+  %start: i64 = xor %m, %one
+  %few: i64 = const 15
+  %times: i64 = and %n, %few
+  %r: i64, $r = loop (%i: i64 = %z, %a: i64 = %start, $l = $s) {
+    %done: i1 = icmp.uge %i, %times
+    if %done {
+      exit 1, %a, $l
+    } else {
+      yield
+    }
+    %w: i64, $w = call @work(%a, $l)
+    %b: i64 = add %w, %m
+    %j: i64 = add %i, %one
+    next %j, %b, $w
+  }
+  return %r, $r
+}
+
+func @late_memory(%p: ptr, %n: i64, $s) -> (i64, st) export {
+  %z: i64 = const 0
+  %none: i1 = icmp.eq %n, %z
+  if %none {
+    return %z, $s
+  } else {
+    yield
+  }
+  %v: i64, $t = load %p, $s align=8
+  %few: i1 = icmp.ult %v, %n
+  if %few {
+    return %v, $t
+  } else {
+    yield
+  }
+  %w: i64, $w = call @work(%v, $t)
+  $u = store %p, %w, $w align=8
+  %x: i64 = add %v, %n
+  return %x, $u
+}
+
+func @top_call(%n: i64, $s) -> (i64, st) export {
+  %two: i64 = const 2
+  %w: i64, $w = call @work(%n, $s)
+  %small: i1 = icmp.ult %w, %two
+  if %small {
+    return %n, $w
+  } else {
+    yield
+  }
+  %x: i64, $x = call @work(%w, $w)
+  %r: i64 = add %x, %n
+  return %r, $x
+}
+
+func @late_merge(%n: i64, %m: i64, $s) -> (i64, st) export {
+  %two: i64 = const 2
+  %less: i1 = icmp.ult %n, %m
+  %v: i64 = if %less {
+    %a: i64 = add %n, %two
+    yield %a
+  } else {
+    %b: i64 = xor %m, %two
+    yield %b
+  }
+  %small: i1 = icmp.ult %v, %two
+  if %small {
+    return %v, $s
+  } else {
+    yield
+  }
+  %w: i64, $w = call @work(%n, $s)
+  %r: i64 = add %w, %v
+  return %r, $w
+}
+
+func @top_both(%n: i64, %m: i64, $s) -> (i64, st) export {
+  %less: i1 = icmp.ult %n, %m
+  if %less {
+    %a: i64, $a = call @work(%n, $s)
+    %x: i64 = add %a, %m
+    return %x, $a
+  } else {
+    yield
+  }
+  %b: i64, $b = call @work(%m, $s)
+  %y: i64 = sub %b, %n
+  return %y, $b
+}

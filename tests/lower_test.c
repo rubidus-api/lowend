@@ -24,6 +24,7 @@
 #include "g_run.h"
 #include "l_asm.h"
 #include "l_x64.h"
+#include "l_late.h"
 #include "l_x64_frame.h"
 #include "live_check.h"
 #include "m_alloc.h"
@@ -57,7 +58,7 @@ static const unsigned argregs[6] = {T_RDI, T_RSI, T_RDX, T_RCX, T_R8, T_R9};
 static const unsigned resregs[6] = {T_RAX, T_RDX, T_RCX, T_RSI, T_RDI, T_R8};
 
 typedef struct {
-    long funcs, lowered, refused, not_run, cases, compared, addr_dep, skipped, callee_refused, too_deep, live_checked, allocated, alloc_refused, compared_after, breaks_refused, breaks_accepted, framed, laid, locs, long_tails, scanned, compared_scan, in_regs, spilled, moves_spill, moves_scan, scan_breaks_refused, scan_breaks_accepted;
+    long funcs, lowered, refused, not_run, cases, compared, addr_dep, skipped, callee_refused, too_deep, late, late_part, live_checked, allocated, alloc_refused, compared_after, breaks_refused, breaks_accepted, framed, laid, locs, long_tails, scanned, compared_scan, in_regs, spilled, moves_spill, moves_scan, scan_breaks_refused, scan_breaks_accepted;
     const char *reasons[64];
     long nreason[64];
     unsigned nreasons;
@@ -434,6 +435,7 @@ static m_simstop c_routine(sim *h, const m_simval *regs, bool cpy) {
     return M_SIM_NEXT;
 }
 
+#define X64_KEEPS (1ull << T_RBX | L_X64_PN_FREE)
 static const unsigned callee_saved[] = {T_RBX, T_RBP, T_R12, T_R13, T_R14, T_R15};
 #define NCS (sizeof callee_saved / sizeof callee_saved[0])
 
@@ -2279,12 +2281,23 @@ static const char *cfi_walk(const m_mod *m, const m_target *t, const m_func *f, 
     real_state r = *rp, body = *bodyp;
     bool have_body = *have_bodyp, remembered = *rememberedp;
     if (order[0] != f->entry) return "the entry block is not written first";
-    for (uint32_t ob = 0; ob < f->blocks.len; ob++) {
-        uint32_t b = order[ob];
+    const cfi_state n0 = n;
+    const real_state r0 = r;
+    cfi_state body_n = n;
+    uint32_t nbare = 0;
+    for (uint32_t b = 0; b < f->blocks.len; b++) nbare += m_func_block(f, b)->bare;
+    /* with bare blocks (l_late.h) those first: some of them make the frame the others start with,
+     * and the writer says the notes anew where the two kinds meet */
+    for (uint32_t ob = 0; ob < (nbare ? 2 : 1) * f->blocks.len; ob++) {
+        uint32_t b = order[ob % f->blocks.len];
         const m_block *bk = m_func_block(f, b);
-        if (b != f->entry) {
+        if (nbare && bk->bare != (ob < f->blocks.len)) continue;
+        if (bk->bare) {
+            n = n0, r = r0;
+        } else if (nbare || b != f->entry) {
             if (!have_body) return "a block is written before any jump fixes the body's state";
             r = body;
+            if (nbare) n = body_n;
         }
         for (uint32_t i = bk->first; i != M_NONE; i = m_func_inst(f, i)->next) {
             const m_inst *in = m_func_inst(f, i);
@@ -2310,9 +2323,13 @@ static const char *cfi_walk(const m_mod *m, const m_target *t, const m_func *f, 
             const m_instdesc *d = m_desc(t, in->op);
             if (!d) return "an op with no row";
             if (d->flags & (M_IF_JUMP | M_IF_COND)) { /* the state every other block starts from */
+                const bool is_bare = nbare && r.sp_ok && r.sp == 8;
+                if (nbare && m_func_block(f, m_func_opnd(f, in->ops)->reg)->bare != is_bare)
+                    return is_bare ? "a jump without a frame to a block that has one" : "a jump with a frame to a block without";
+                if (is_bare) continue;
                 if (have_body && (r.sp_ok != body.sp_ok || r.sp != body.sp || r.bp_ok != body.bp_ok || r.bp != body.bp))
                     return "two jumps leave different frames";
-                if (!have_body) body = r, have_body = true;
+                if (!have_body) body = r, body_n = n, have_body = true;
             }
             const m_opnd *o0 = in->nops > 0 ? m_func_opnd(f, in->ops) : nullptr;
             const m_opnd *o1 = in->nops > 1 ? m_func_opnd(f, in->ops + 1) : nullptr;
@@ -2673,6 +2690,13 @@ static void check_gmod(const char *name, g_mod *gp, bool strict, bool sweep) {
                 CHECK(false);
                 continue;
             }
+            if (lower_flags & L_F_ISEL) { /* as l_compile does; the frame gives every register back here */
+                CHECK(l_late(&m, lo.funcs[s], &ao, X64_KEEPS, &a) == G_OK);
+                uint32_t bare = 0;
+                for (uint32_t b = 0; b < ao.f2->blocks.len; b++) bare += m_func_block(ao.f2, b)->bare;
+                T.late += bare != 0;
+                T.late_part += bare != 0 && bare != ao.f2->blocks.len;
+            }
             g_memsink diag;
             g_memsink_init(&diag, &a);
             bool good = m_verify_func(&m, ao.f2, true, &diag.sink, nullptr) == G_OK &&
@@ -2761,7 +2785,10 @@ static void check_gmod(const char *name, g_mod *gp, bool strict, bool sweep) {
             brk_rng = 0x51ed270b27a3c1f5ull ^ ((uint64_t)T.scanned << 20) ^ s;
             brk b = break_once(scan_f2[s], souts[s].origin);
             if (b.kind == 0) continue;
-            if (m_check(&m, lo.funcs[s], scan_f2[s], souts[s].origin, souts[s].param_loc, nullptr, nullptr) != G_OK) {
+            l_late_plan_t plan;
+            const char *unlike = nullptr; /* a bare block that names a register to give back: the frame refuses it */
+            CHECK(l_late_plan(&m, scan_f2[s], X64_KEEPS, &a, &plan, &unlike) == G_OK);
+            if (unlike || m_check(&m, lo.funcs[s], scan_f2[s], souts[s].origin, souts[s].param_loc, nullptr, nullptr) != G_OK) {
                 T.scan_breaks_refused++;
             } else {
                 tally keep = T;

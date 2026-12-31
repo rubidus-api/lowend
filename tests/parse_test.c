@@ -92,7 +92,9 @@ static const char edges[] =
     "  %2: i128 = const 0x00000000000000010000000000000005\n"
     "  %3: i32 = const 8\n"
     "  %4: i8 = const 0\n"
-    "  %5: i64 = const -1 !0:7\n"
+    "  !0:7\n"
+    "  %5: i64 = const -1\n"
+    "  !-\n"
     "  %6: i64 = const 0x00000000000186a0\n"
     "  %7: f32 = const 0x1.8p+0\n"
     "  %8: f64 = const -0x0.0000000000001p-1022\n"
@@ -180,7 +182,7 @@ static void test_round_trips(void) {
     CHECK(parse_print(out.data, out.len, &a, &out2, &diag2) == G_OK);
     CHECK(out2.len == out.len && memcmp(out2.data, out.data, out.len) == 0);
     CHECK(diag_has(&out, "trap 9 \"boom\" exit=3\nfile 0 \"main.low\"\n"));
-    CHECK(diag_has(&out, "  %2: i64, $3 = call @later(%0, $1) !0:4\n"));
+    CHECK(diag_has(&out, "  !0:4\n  %2: i64, $3 = call @later(%0, $1)\n  !-\n"));
     CHECK(diag_has(&out, "  %4: i64 = const -1\n"));
     CHECK(diag_has(&out, "  $7 = trapif %6, $3 code=9\n"));
     CHECK(diag_has(&out, "  %8: i64, $9 = loop (%10: i64 = %2, $11 = $7) {\n"));
@@ -237,6 +239,44 @@ typedef struct {
 
 #define HEAD "gir 1 ptrbits=64\n"
 #define FN(body) HEAD "func @f(%a: i64, %c: i1, %p: ptr, $s) -> () {\n" body "  return\n}\n"
+
+/* A place line gives the place of what stands below it, as places at the ends of the lines do. */
+static void test_place_lines(void) {
+    static const char head[] = "gir 1 ptrbits=64\nfile 0 \"a.low\"\nfile 1 \"b.low\"\n\n";
+    static const char ends[] =
+        "func @f(%c: i1, %x: i64) -> (i64) {\n  %a: i64 = add %x, %x\n  %b: i64 = add %a, %x !0:3\n"
+        "  %r: i64 = if %c !0:3 {\n    %d: i64 = add %b, %x !1:9 @g\n    yield %d !1:9 @g\n  } else {\n    yield %b !1:9 @g\n  }\n"
+        "  %q: i64 = add %r, %x !1:9\n  %e: i64 = add %q, %x !0:4\n  %h: i64 = add %e, %x !0:3\n  %i: i64 = add %h, %x !0:4\n  return %i\n}\n\n"
+        "func @g(%x: i64) -> (i64) {\n  %y: i64 = switch %x {\n    case 1 {\n      yield %x !0:4\n    }\n    default {\n      yield %x !0:4\n    }\n  }\n"
+        "  return %y !0:5\n}\n";
+    static const char held[] = /* with lines that change nothing, below an end and between arms as well */
+        "func @f(%c: i1, %x: i64) -> (i64) {\n  !-\n  %a: i64 = add %x, %x\n!0:3\n  %b: i64 = add %a, %x\n"
+        "  %r: i64 = if %c {\n    !1:9 @g\n    %d: i64 = add %b, %x\n    !1:9 @g\n    yield %d\n  } else {\n    yield %b\n    !0:1\n  }\n  !1:9\n"
+        "  %q: i64 = add %r, %x\n  !0:4\n  %e: i64 = add %q, %x\n  %h: i64 = add %e, %x !0:3\n  %i: i64 = add %h, %x\n  !-\n  return %i\n  !0:77\n}\n\n"
+        "func @g(%x: i64) -> (i64) {\n  %y: i64 = switch %x {\n    !0:4\n    case 1 {\n      yield %x\n    }\n    default {\n      yield %x\n    }\n  }\n"
+        "  return %y !0:5\n}\n";
+    static const char want[] =
+        "func @f(%0: i1, %1: i64) -> (i64) {\n  %2: i64 = add %1, %1\n  !0:3\n  %3: i64 = add %2, %1\n"
+        "  %4: i64 = if %0 {\n    !1:9 @g\n    %5: i64 = add %3, %1\n    yield %5\n  } else {\n    yield %3\n  }\n"
+        "  !1:9\n  %6: i64 = add %4, %1\n  !0:4\n  %7: i64 = add %6, %1\n  !0:3\n  %8: i64 = add %7, %1\n  !0:4\n  %9: i64 = add %8, %1\n  !-\n  return %9\n}\n\n"
+        "func @g(%0: i64) -> (i64) {\n  %1: i64 = switch %0 {\n    case 1 {\n      !0:4\n      yield %0\n    }\n    default {\n      yield %0\n    }\n  }\n"
+        "  !0:5\n  return %1\n}\n";
+    const char *const bodies[] = {ends, held, want};
+    for (unsigned k = 0; k < 3; k++) {
+        char text[2048];
+        size_t n = (size_t)snprintf(text, sizeof text, "%s%s", head, bodies[k]);
+        g_arena a;
+        g_arena_init(&a, 0);
+        g_memsink out, diag;
+        g_memsink_init(&out, &a);
+        g_memsink_init(&diag, &a);
+        CHECK(n < sizeof text && parse_print(text, n, &a, &out, &diag) == G_OK);
+        CHECK(diag.len == 0);
+        CHECK(out.len == sizeof head - 1 + sizeof want - 1 && memcmp(out.data, head, sizeof head - 1) == 0 &&
+              memcmp(out.data + sizeof head - 1, want, sizeof want - 1) == 0);
+        g_arena_free(&a);
+    }
+}
 
 static void test_errors(void) {
     static const bad_case cases[] = {
@@ -360,7 +400,14 @@ static void test_errors(void) {
         {FN("  %x: i64 = add %a %a\n"), "3:20: expected ! or ( or , or NL or WORD or {, found '%a'"},
         {FN("  %x: i64 = const 1 !0\n"), "3:23: expected :, found the end of the line"},
         {FN("  %x: i64 = add %a, %a #1\n"), "3:24: cannot read '#1'"},
-        {HEAD "func @f() -> () {\n  return\n", "4:1: expected NL or STATE or VALUE or WORD or case or default or trap or }, found the end of the text"},
+        {HEAD "file 0 \"a\"\nfunc @f() -> () {\n  !0\n  return\n}\n", "4:5: expected :, found the end of the line"},
+        {HEAD "file 0 \"a\"\nfunc @f() -> () {\n  !0:1 return\n}\n", "4:8: expected NL or SYM, found 'return'"},
+        {HEAD "file 0 \"a\"\nfunc @f() -> () {\n  !0:1 @g @h\n  return\n}\n", "4:11: expected NL, found '@h'"},
+        {HEAD "func @f() -> () {\n  !- 3\n  return\n}\n", "3:6: expected NL, found '3'"},
+        {HEAD "func @f() -> () {\n  return !-\n}\n", "3:10: expected ! or ( or NL or NUM or STATE or SYM or VALUE or WORD or {, found '!-'"},
+        {HEAD "func @f() -> () {\n  !3:1\n  return\n}\n", "3:4: no file 3"},
+        {HEAD "file 0 \"a\"\nfunc @f() -> () {\n  return\n  !0:1\n}\n", "2:6: file 0 is never used (it would not survive a round trip)"},
+        {HEAD "func @f() -> () {\n  return\n", "4:1: expected ! or !- or NL or STATE or VALUE or WORD or case or default or trap or }, found the end of the text"},
     };
     g_arena a;
     g_arena_init(&a, 0);
@@ -548,6 +595,7 @@ int main(int argc, char **argv) {
     const char *env = getenv("LOWEND_FUZZ_COUNT");
     if (env && *env) count = (unsigned)strtoul(env, nullptr, 10);
     test_golden_round_trip(golden, n);
+    test_place_lines();
     test_round_trips();
     test_errors();
     test_prefixes(golden, n);

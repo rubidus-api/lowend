@@ -35,6 +35,8 @@ def norm(line):
         return mn, rest
     if mn.startswith("b."):
         return "b." + CC.get(mn[2:], mn[2:]), "TARGET"
+    if mn in ("cbz", "cbnz", "tbz", "tbnz"):
+        return mn, re.sub(r"#(\w+)", r"\1", rest.rpartition(",")[0]) + ", TARGET"
     if mn in SYMBOLIC:
         return mn, rest.split(",")[0] if mn == "adrp" else "TARGET"
     if ":lo12:" in rest or ":got_lo12:" in rest:  # the offset is a relocation

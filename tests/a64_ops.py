@@ -182,6 +182,31 @@ def isel_ops():
             add("tst_" + p, [f"%x#: {t} = and %a, %k#", f"%c#: i1 = icmp.{p} %x#, %zz", f"%v#: {t} = select %c#, %b, %k#"], [("v", t)], [f"%zz: {t} = const 0"])
             fs.append(f"tstr_{p}_{t}")
             op_func(t, fs[-1], [f"%zz: {t} = const 0", f"%x: {t} = and %a, %b", f"%c: i1 = icmp.{p} %x, %zz", f"%v: {t} = select %c, %a, %b"], [("v", t)])
+        more_fs = []
+        nb, zz = BITS[t], [f"%zz: {t} = const 0"]  # functions short enough for tbz
+        for lot in range(0, nb, 8):
+            body, res = list(zz), []
+            for j in range(lot, lot + 8):
+                p = "eq" if j % 3 else "ne"
+                body += [f"%k{j}: {t} = const {1 << j}", f"%x{j}: {t} = and %a, %k{j}", f"%c{j}: i1 = icmp.{p} %x{j}, %zz",
+                         f"%v{j}: {t} = if %c{j} {{", f"  %y{j}: {t} = add %b, %k{j}", f"  yield %y{j}", "} else {", "  yield %b", "}"]
+                res.append((f"v{j}", t))
+            more_fs.append(f"bits{lot}_{t}")
+            op_func(t, more_fs[-1], body, res)
+        for p in CMP:
+            more_fs.append(f"sign_{p}_{t}")
+            op_func(t, more_fs[-1], zz + [f"%c: i1 = icmp.{p} %a, %zz", f"%v: {t} = if %c {{", f"  %y: {t} = mul %b, %b", "  yield %y", "} else {", "  yield %b", "}"], [("v", t)])
+        for s in sorted({1, nb // 2, nb - 2, nb - 1}):
+            body, res = [f"%s: {t} = const {s}"], []
+            for j in sorted({1, 2, nb // 2 - 1, nb // 2, nb - 2, nb - 1}):
+                body += [f"%k{j}: {t} = const {(1 << j) - 1}", f"%x{j}: {t} = shr.u %{'ab'[j % 2]}, %s", f"%v{j}: {t} = and {'%k' if j % 3 else '%x'}{j}, {'%x' if j % 3 else '%k'}{j}"]
+                res.append((f"v{j}", t))
+                if j > 2:  # a mask with a hole is no field
+                    body += [f"%hk{j}: {t} = const {(1 << j) - 3}", f"%hx{j}: {t} = shr.u %b, %s", f"%hv{j}: {t} = and %hx{j}, %hk{j}"]
+                    res.append((f"hv{j}", t))
+            more_fs.append(f"field{s}_{t}")
+            op_func(t, more_fs[-1], body, res)
+        all_of("bits_" + t, more_fs)
         for op in ("mul", "shl"):
             # one use of each product, or passes make them one and nothing takes it in
             add("add_" + op, [f"%x#: {t} = {op} %a, %k#", f"%v#: {t} = add %b, %x#", f"%y#: {t} = {op} %b, %k#", f"%w#: {t} = add %y#, %a"], [("v", t), ("w", t)])
@@ -293,12 +318,42 @@ def isel_mem():
             runs.extend(f"mem_{base}_{t} 256 {i}" for i in (1, 2, 3))
 
 
+def isel_pairs():
+    """@pair_TYPE(b, i, $): stores and loads next to each other, at every end of what one instruction reaches."""
+    for t, size in (("i32", 4), ("i64", 8), ("f32", 4), ("f64", 8), ("v2xi64", 16)):
+        L, s = ["  %root: ptr = symaddr @big", "  %half: i64 = const 2048", "  %c: ptr = ptradd %root, %half", "  %h0: i64 = add %b, %i", "  %k: i64 = const 6364136223846793005"], "$0"
+        it = {"f32": "i32", "f64": "i64"}.get(t, t)
+        ds = [d * size for d in (-66, -65, -64, -63, -1, 0, 1, 61, 62, 63, 64)] + [size // 2]
+        for q, d in enumerate(ds):
+            for w, at in enumerate((d, d + size) if q % 2 else (d + size, d)):
+                n = f"{q}_{w}"
+                L += [f"  %d{n}: i64 = const {at}", f"  %p{n}: ptr = ptradd %c, %d{n}", f"  %m{n}: i64 = const {2 * q + w + 3}", f"  %x{n}: i64 = mul %h{q}, %m{n}"]
+                L += [f"  %v{n}: {t} = splat %x{n}"] if t == "v2xi64" else [f"  %u{n}: {it} = {'trunc' if it == 'i32' else 'xor'} %x{n}" + (", %b" if it == "i64" else ""), f"  %v{n}: {t} = " + (f"bitcast %u{n}" if it != t else f"or %u{n}, %u{n}")]
+            L += [f"  $s{q}_0 = store %p{q}_0, %v{q}_0, {s} align={min(4, size // 2)}", f"  $s{q}_1 = store %p{q}_1, %v{q}_1, $s{q}_0 align={min(4, size // 2)}",
+                  f"  %l{q}_0: {t}, $l{q}_0 = load %p{q}_1, $s{q}_1 align={min(4, size // 2)}", f"  %l{q}_1: {t}, $l{q}_1 = load %p{q}_0, $l{q}_0 align={min(4, size // 2)}"]
+            s = f"$l{q}_1"
+            for w in range(2):
+                n = f"{q}_{w}"
+                L += [f"  %e{n}: i64 = extract %l{n} lane=1"] if t == "v2xi64" else ([f"  %e{n}: {it} = bitcast %l{n}"] if it != t else [f"  %e{n}: {it} = or %l{n}, %l{n}"])
+                L += [f"  %z{n}: i64 = {'zext' if it == 'i32' else 'or'} %e{n}" + ("" if it == "i32" else f", %e{n}")]
+            L += [f"  %a{q}: i64 = mul %z{q}_0, %k", f"  %g{q}: i64 = add %a{q}, %z{q}_1", f"  %h{q + 1}: i64 = xor %g{q}, %h{q}"]
+        out.append(f"\nfunc @pair_{t}(%b: i64, %i: i64, $0) -> (i64, st) {{\n" + "\n".join(L) + f"\n  return %h{len(ds)}, {s}\n}}")
+        runs.extend(f"pair_{t} 256 {i}" for i in (1, 2))
+    # a bit asked in a function longer than tbz reaches (passes halve it)
+    body = "\n".join(f"    %x{j + 1}: i64 = {'mul' if j % 2 else 'add'} %x{j}, %{'bi'[j % 3 == 0]}" for j in range(20000))
+    for name, arms in (("far_then", (body + "\n    yield %x20000", "    yield %i")), ("far_else", ("    yield %i", body + "\n    yield %x20000"))):
+        out.append(f"\nfunc @{name}(%b: i64, %i: i64, $0) -> (i64, st) {{\n  %x0: i64 = add %b, %i\n  %two: i64 = const 2\n  %zero: i64 = const 0\n  %m: i64 = and %i, %two\n"
+                   f"  %c: i1 = icmp.eq %m, %zero\n  %r: i64 = if %c {{\n{arms[0]}\n  }} else {{\n{arms[1]}\n  }}\n  return %r, $0\n}}")
+        runs.extend(f"{name} 257 {i}" for i in (1, 2, 3))
+
+
 if sys.argv[2] == "isel":
     out.append(f'\ndata @cell x"{"00" * 8}" align=8')
     isel_ops()
     open(sys.argv[1], "w", encoding="utf-8").write("\n".join(out) + "\n")
     del out[1:]
     isel_mem()
+    isel_pairs()
     for t in ("i8", "i16", "i32", "i64"):  # a constant divisor that can trap
         low = 1 << (BITS[t] - 1)
         for op in DIV:

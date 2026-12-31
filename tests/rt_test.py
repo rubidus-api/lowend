@@ -380,6 +380,36 @@ func @big(%byte: i8, $s) -> (i64, st) {
   return %r, $f
 }
 """)
+SLIDE = write("slide.gir", """gir 1 ptrbits=64
+
+extern @memmove(ptr, ptr, i64, st) -> (ptr, st)
+data @text x"30313233343536373839" align=8
+
+func @slide($s) -> (i64, st) {
+  %t: ptr = symaddr @text
+  %two: i64 = const 2
+  %n: i64 = const 8
+  %to: ptr = ptradd %t, %two
+  %p: ptr, $a = call @memmove(%to, %t, %n, $s)
+  %r: i64, $b = load %t, $a align=8
+  return %r, $b
+}
+""")
+SLID = b"0x%016x\n" % int.from_bytes(b"01012345", "little")
+OWN_MOVE = write("own_move.gir", open(SLIDE, encoding="utf-8").read().replace("extern @memmove(ptr, ptr, i64, st) -> (ptr, st)\n", "") + """
+func @memmove(%to: ptr, %from: ptr, %n: i64, $s) -> (ptr, st) export {
+  $a = store %from, %n, $s align=8
+  return %to, $a
+}
+""")
+
+
+def slide(cfg, name):
+    """memmove of the C library, of lowend without one, and of the module itself."""
+    for src, want in ((SLIDE, SLID), (OWN_MOVE, b"8\n")):
+        exe, r = build(cfg, src, "f_slide", "slide")
+        got = sh([*cfg[3], exe])
+        check(got == (0, want, b""), f"{name}: memmove: {got}, want {want}; {r}")
 
 
 def kernel(cfg):
@@ -396,6 +426,7 @@ def kernel(cfg):
     check(sh([shutil.which(cfg[3][0]), *cfg[3][1:], exe] if cfg[3] else [exe], env={"Q": "1"})[0] == ord("Q"), f"{name}: the environment as main's third argument; {r}")
     exe, r = build(cfg, BIG, "f_big", "big")
     check(sh([*cfg[3], exe, "77"]) == (0, b"77\n", b""), f"{name}: a copy of 100000 bytes: {sh([*cfg[3], exe, '77'])}; {r}")
+    slide(cfg, name)
     exe, r = build(cfg, idents, "f_full", "i64")  # a result that cannot be written
     ends = []
     for to in ("/dev/full", None):
@@ -438,6 +469,7 @@ def windows(cfg):
         check(got == (0, want, b""), f"{name}: @{fn}: {got}, want {want}; {r}")
     exe, r = build(cfg, BIG, "f_big", "big")
     check(sh([*cfg[3], exe, "77"]) == (0, b"77\n", b""), f"{name}: a copy of 100000 bytes: {sh([*cfg[3], exe, '77'])}; {r}")
+    slide(cfg, name)
     exe, r = build(cfg, idents, "f_full", "i64")  # a result that cannot be written
     with open("/dev/full", "wb") as f:
         e = subprocess.run(["wine", exe, "7"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.PIPE, timeout=60, env=env)
@@ -447,7 +479,7 @@ def windows(cfg):
         dlls = [x.split()[-1] for x in r[1].decode().splitlines() if "DLL Name:" in x]
         check(dlls == ["KERNEL32.dll"], f"{name}: the DLLs it needs: {dlls} {r[0]}")
         exe, r = build(cfg, os.path.join(out, "progs.gir"), "no", "noisy")
-        check(r[0] == 4 and b"with --libc none a program has none of libc's functions, only memcpy, memset and those of kernel32.dll" in r[2] and b"printf" in r[2] and not os.path.exists(exe),
+        check(r[0] == 4 and b"with --libc none a program has none of libc's functions, only memcpy, memmove, memset and those of kernel32.dll" in r[2] and b"printf" in r[2] and not os.path.exists(exe),
               f"{name}: printf without libc: {r}")
 
 

@@ -4,23 +4,16 @@
 	.type index,@function
 index:
 	.cfi_startproc
+	.cfi_remember_state
 .L0_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpq $100, %rsi
 	jae .L0_2
 .L0_1:
 	movq 16(%rdi,%rsi,8), %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L0_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -34,19 +27,9 @@ index:
 field:
 	.cfi_startproc
 .L1_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movl 12(%rdi), %eax
 	movl $-1, 8(%rdi)
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size field, .-field
 
@@ -88,20 +71,10 @@ frame:
 pick:
 	.cfi_startproc
 .L3_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpq $10, %rdi
 	movq %rdx, %rax
 	cmovgq %rsi, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size pick, .-pick
 
@@ -111,23 +84,16 @@ pick:
 	.type sum,@function
 sum:
 	.cfi_startproc
+	.cfi_remember_state
 .L4_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	addq %rsi, %rdi
 	jo .L4_2
 .L4_1:
 	leaq (%rdi,%rdi,4), %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L4_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.3(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -141,22 +107,12 @@ sum:
 both:
 	.cfi_startproc
 .L5_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	testq %rdi, %rdi
 	movq %rdi, %rax
 	cmoveq %rsi, %rax
 	cmpq $1, %rdi
 	adcq $0, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size both, .-both
 
@@ -167,20 +123,10 @@ both:
 byte:
 	.cfi_startproc
 .L6_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movl $200, %eax
 	cmpb $-56, %dil
 	cmovll %esi, %eax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size byte, .-byte
 
@@ -190,12 +136,8 @@ byte:
 	.type divk,@function
 divk:
 	.cfi_startproc
+	.cfi_remember_state
 .L7_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movl $10, %ecx
 	movq %rdi, %rax
 	cltd
@@ -225,17 +167,18 @@ divk:
 	movq %rax, %rcx
 	movq %r8, %rax
 	movq %rdi, %rdx
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L7_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.5(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
+	.cfi_restore_state
+	.cfi_remember_state
 .L7_4:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.7(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -248,12 +191,8 @@ divk:
 	.type divm,@function
 divm:
 	.cfi_startproc
+	.cfi_remember_state
 .L8_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movl $-1, %r8d
 	movl $-2147483648, %eax
 	xorl %edi, %eax
@@ -272,13 +211,10 @@ divm:
 	movq %rsi, %rax
 	divq %rdi
 	movq %rcx, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L8_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.9(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -469,11 +405,6 @@ divw:
 fcond64:
 	.cfi_startproc
 .L10_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movq $0, %rax
 	addq $0, %rax
 	leaq 1(%rax), %rdx
@@ -695,12 +626,7 @@ fcond64:
 	jmp .L10_42
 .L10_41:
 .L10_42:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size fcond64, .-fcond64
 
@@ -711,11 +637,6 @@ fcond64:
 fcond32:
 	.cfi_startproc
 .L11_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movq $0, %rax
 	addq $0, %rax
 	leaq 1(%rax), %rdx
@@ -937,12 +858,7 @@ fcond32:
 	jmp .L11_42
 .L11_41:
 .L11_42:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size fcond32, .-fcond32
 
@@ -952,12 +868,8 @@ fcond32:
 	.type ftrap_oeq,@function
 ftrap_oeq:
 	.cfi_startproc
+	.cfi_remember_state
 .L12_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	sete %al
 	movzbl %al, %eax
@@ -967,13 +879,10 @@ ftrap_oeq:
 	testl %eax, %eax
 	jne .L12_2
 .L12_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L12_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -986,22 +895,15 @@ ftrap_oeq:
 	.type ftrap_one,@function
 ftrap_one:
 	.cfi_startproc
+	.cfi_remember_state
 .L13_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	jne .L13_2
 .L13_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L13_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1014,22 +916,15 @@ ftrap_one:
 	.type ftrap_olt,@function
 ftrap_olt:
 	.cfi_startproc
+	.cfi_remember_state
 .L14_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm0, %xmm1
 	ja .L14_2
 .L14_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L14_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1042,22 +937,15 @@ ftrap_olt:
 	.type ftrap_ole,@function
 ftrap_ole:
 	.cfi_startproc
+	.cfi_remember_state
 .L15_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm0, %xmm1
 	jae .L15_2
 .L15_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L15_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1070,22 +958,15 @@ ftrap_ole:
 	.type ftrap_ogt,@function
 ftrap_ogt:
 	.cfi_startproc
+	.cfi_remember_state
 .L16_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	ja .L16_2
 .L16_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L16_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1098,22 +979,15 @@ ftrap_ogt:
 	.type ftrap_oge,@function
 ftrap_oge:
 	.cfi_startproc
+	.cfi_remember_state
 .L17_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	jae .L17_2
 .L17_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L17_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1126,22 +1000,15 @@ ftrap_oge:
 	.type ftrap_ord,@function
 ftrap_ord:
 	.cfi_startproc
+	.cfi_remember_state
 .L18_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	jnp .L18_2
 .L18_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L18_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1154,22 +1021,15 @@ ftrap_ord:
 	.type ftrap_ueq,@function
 ftrap_ueq:
 	.cfi_startproc
+	.cfi_remember_state
 .L19_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	je .L19_2
 .L19_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L19_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1182,12 +1042,8 @@ ftrap_ueq:
 	.type ftrap_une,@function
 ftrap_une:
 	.cfi_startproc
+	.cfi_remember_state
 .L20_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	setne %al
 	movzbl %al, %eax
@@ -1197,13 +1053,10 @@ ftrap_une:
 	testl %eax, %eax
 	jne .L20_2
 .L20_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L20_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1216,22 +1069,15 @@ ftrap_une:
 	.type ftrap_ult,@function
 ftrap_ult:
 	.cfi_startproc
+	.cfi_remember_state
 .L21_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	jb .L21_2
 .L21_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L21_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1244,22 +1090,15 @@ ftrap_ult:
 	.type ftrap_ule,@function
 ftrap_ule:
 	.cfi_startproc
+	.cfi_remember_state
 .L22_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	jbe .L22_2
 .L22_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L22_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1272,22 +1111,15 @@ ftrap_ule:
 	.type ftrap_ugt,@function
 ftrap_ugt:
 	.cfi_startproc
+	.cfi_remember_state
 .L23_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm0, %xmm1
 	jb .L23_2
 .L23_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L23_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1300,22 +1132,15 @@ ftrap_ugt:
 	.type ftrap_uge,@function
 ftrap_uge:
 	.cfi_startproc
+	.cfi_remember_state
 .L24_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm0, %xmm1
 	jbe .L24_2
 .L24_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L24_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1328,22 +1153,15 @@ ftrap_uge:
 	.type ftrap_uno,@function
 ftrap_uno:
 	.cfi_startproc
+	.cfi_remember_state
 .L25_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	ucomisd %xmm1, %xmm0
 	jp .L25_2
 .L25_1:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 .L25_2:
+	pushq %rbp
+	.cfi_def_cfa_offset 16
 	leaq .Llw_trap.1(%rip), %rdi
 	call __lw_trap@PLT
 	ud2
@@ -1357,11 +1175,6 @@ ftrap_uno:
 tst:
 	.cfi_startproc
 .L26_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movq $1, %r9
 	testl $6, %edi
 	movq %rcx, %rax
@@ -1383,12 +1196,7 @@ tst:
 	movq %r9, %rcx
 	cmoveq %rax, %rcx
 	movq %rcx, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size tst, .-tst
 
@@ -1399,11 +1207,6 @@ tst:
 neg:
 	.cfi_startproc
 .L27_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	movq %rdi, %rax
 	negq %rax
 	movq %rsi, %r8
@@ -1413,12 +1216,7 @@ neg:
 	movq $5, %rsi
 	subq %rdi, %rsi
 	movq %r8, %rdx
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size neg, .-neg
 
@@ -1429,11 +1227,6 @@ neg:
 twice:
 	.cfi_startproc
 .L28_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpq %rsi, %rdi
 	jl .L28_1
 	jmp .L28_2
@@ -1451,12 +1244,7 @@ twice:
 .L28_5:
 	imulq %rdi, %rax
 .L28_6:
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size twice, .-twice
 
@@ -1467,20 +1255,10 @@ twice:
 tst_high:
 	.cfi_startproc
 .L29_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	testq $-8, %rdi
 	movq %rdx, %rax
 	cmoveq %rsi, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size tst_high, .-tst_high
 
@@ -1491,21 +1269,11 @@ tst_high:
 bit_eq:
 	.cfi_startproc
 .L30_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	xorq %rsi, %rdi
 	cmpq $1, %rdi
 	movq %rdx, %rax
 	adcq $0, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_eq, .-bit_eq
 
@@ -1516,20 +1284,10 @@ bit_eq:
 bit_ne0:
 	.cfi_startproc
 .L31_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpl $1, %edi
 	movq %rdx, %rax
 	sbbq $-1, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_ne0, .-bit_ne0
 
@@ -1540,21 +1298,11 @@ bit_ne0:
 bit_eqk:
 	.cfi_startproc
 .L32_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	xorl $200, %edi
 	cmpl $1, %edi
 	movq %rdx, %rax
 	sbbl $0, %eax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_eqk, .-bit_eqk
 
@@ -1565,21 +1313,11 @@ bit_eqk:
 bit_nek:
 	.cfi_startproc
 .L33_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	xorl $9, %edi
 	cmpl $1, %edi
 	movq %rdx, %rax
 	adcq $-1, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_nek, .-bit_nek
 
@@ -1590,20 +1328,10 @@ bit_nek:
 bit_ult:
 	.cfi_startproc
 .L34_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpq %rsi, %rdi
 	movq %rdx, %rax
 	adcl $0, %eax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_ult, .-bit_ult
 
@@ -1614,20 +1342,10 @@ bit_ult:
 bit_uge:
 	.cfi_startproc
 .L35_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpl $7, %edi
 	movq %rdx, %rax
 	sbbq $-1, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_uge, .-bit_uge
 
@@ -1638,20 +1356,10 @@ bit_uge:
 bit_ugt:
 	.cfi_startproc
 .L36_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpq %rdi, %rsi
 	movq %rdx, %rax
 	sbbq $0, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_ugt, .-bit_ugt
 
@@ -1662,20 +1370,10 @@ bit_ugt:
 bit_ugtk:
 	.cfi_startproc
 .L37_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpl $256, %edi
 	movq %rdx, %rax
 	sbbq $-1, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_ugtk, .-bit_ugtk
 
@@ -1686,20 +1384,10 @@ bit_ugtk:
 bit_ulek:
 	.cfi_startproc
 .L38_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpl $2147483647, %edi
 	movq %rdx, %rax
 	sbbq $0, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_ulek, .-bit_ulek
 
@@ -1710,22 +1398,12 @@ bit_ulek:
 bit_ugtm:
 	.cfi_startproc
 .L39_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpl $2147483647, %edi
 	seta %al
 	movzbl %al, %eax
 	addq %rax, %rdx
 	movq %rdx, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_ugtm, .-bit_ugtm
 
@@ -1736,22 +1414,12 @@ bit_ugtm:
 bit_slt:
 	.cfi_startproc
 .L40_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpq %rsi, %rdi
 	setl %al
 	movzbl %al, %eax
 	addq %rax, %rdx
 	movq %rdx, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_slt, .-bit_slt
 
@@ -1762,11 +1430,6 @@ bit_slt:
 two:
 	.cfi_startproc
 .L41_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	leaq (%rdi,%rsi,1), %rax
 	imulq %rdi, %rax
 	leaq -40(%rsi), %rcx
@@ -1777,12 +1440,7 @@ two:
 	addq %rax, %rcx
 	movq %rcx, %rax
 	addq %rsi, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size two, .-two
 
@@ -1793,22 +1451,12 @@ two:
 bit_ugtl:
 	.cfi_startproc
 .L42_0:
-	pushq %rbp
-	.cfi_def_cfa_offset 16
-	.cfi_offset %rbp, -16
-	movq %rsp, %rbp
-	.cfi_def_cfa_register %rbp
 	cmpq $2147483647, %rdi
 	seta %al
 	movzbl %al, %eax
 	addq %rax, %rdx
 	movq %rdx, %rax
-	.cfi_remember_state
-	movq %rbp, %rsp
-	popq %rbp
-	.cfi_def_cfa %rsp, 8
 	ret
-	.cfi_restore_state
 	.cfi_endproc
 	.size bit_ugtl, .-bit_ugtl
 

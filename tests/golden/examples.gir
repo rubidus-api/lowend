@@ -125,20 +125,21 @@ func @fl(%0: f64, $1) -> (i32, st) {
 }
 
 func @down(%0: i64, $1) -> (i64, st) {
-  %2: i64 = const 0 !0:3
-  %3: i64 = const 1 !0:3
-  %4: i1 = icmp.slt %0, %2 !0:3
-  if %4 !0:3 {
-    trap $1 code=2 !0:3
+  !0:3
+  %2: i64 = const 0
+  %3: i64 = const 1
+  %4: i1 = icmp.slt %0, %2
+  if %4 {
+    trap $1 code=2
   } else {
-    yield !0:3
+    yield
   }
-  %5: i1 = icmp.eq %0, %2 !0:3
-  if %5 !0:3 {
-    return %2, $1 !0:3
+  %5: i1 = icmp.eq %0, %2
+  if %5 {
+    return %2, $1
   } else {
-    yield !0:3
+    yield
   }
-  %6: i64 = sub %0, %3 !0:3
-  tailcall @down(%6, $1) !0:3
+  %6: i64 = sub %0, %3
+  tailcall @down(%6, $1)
 }

@@ -10,6 +10,7 @@
  * spilled, each accepted and its allocated function passing the verifier; then twenty-five
  * allocations, each one step away from a good one, each refused for the rule it breaks.
  */
+#include "l_late.h"
 #include "l_x64_frame.h"
 #include "live_check.h"
 #include "m_alloc.h"
@@ -791,6 +792,60 @@ static void frame_case(int kind, const char *why) {
     m_mod_free(&m);
 }
 
+/* A function marked by hand as l_late marks one: the entry goes to block 1 or, on, to 2; 1 returns; 2
+ * goes to 3, which returns. The frame passes follow such marks only where they can be followed. */
+static void late_case(const char *what, const char *why, bool in1, bool in2, bool in3, bool call1, bool slot1, unsigned reg1, bool makes2, bool makes0) {
+    m_mod m;
+    CHECK(m_mod_init(&m, t_x64_target()) == G_OK);
+    uint32_t s = 0, b[4] = {0}, sl = 0, mk = 0, fl = 0;
+    m_func *f = nullptr;
+    CHECK(m_mod_sym(&m, "lt", 2, M_SK_FUNC, &s) == G_OK && m_func_new(&m, s, &f) == G_OK);
+    CHECK(m_vreg_new(&m, f, M_RC_FLAGS, 0, &fl) == G_OK);
+    b[0] = f->entry;
+    for (unsigned k = 1; k < 4; k++) CHECK(m_block_new(&m, f, &b[k]) == G_OK);
+    CHECK(m_slot_new(&m, f, 8, 8, &sl) == G_OK);
+    m_mem mm = {.base = M_NONE, .index = M_NONE, .scale = 1, .sym = M_NONE, .slot = sl};
+    CHECK(m_mem_new(&m, f, &mm, &mk) == G_OK);
+    CHECK(m_emit(&m, f, b[0], M_OP_ARGS, 0, 0, (const m_opnd[]){m_preg(T_RDI, M_DEF)}, 1, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[0], T_X64_TEST, 8, 0, (const m_opnd[]){m_preg(T_RDI, M_USE), m_preg(T_RDI, M_USE), m_flags_def(fl)}, 3, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[0], T_X64_JCC, 0, T_CC_E, (const m_opnd[]){m_blockop(b[1], M_NONE, 0), m_flags_use(fl)}, 2, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[0], T_X64_JMP, 0, 0, (const m_opnd[]){m_blockop(b[2], M_NONE, 0)}, 1, M_NONE, nullptr) == G_OK);
+    if (call1) CHECK(m_emit(&m, f, b[1], T_X64_CALL, 0, 0, (const m_opnd[]){m_symop(s)}, 1, M_NONE, nullptr) == G_OK);
+    if (slot1) CHECK(m_emit(&m, f, b[1], T_X64_MOV, 8, 0, (const m_opnd[]){m_memop(mk), m_preg(T_RDI, M_USE)}, 2, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[1], T_X64_MOV, 8, 0, (const m_opnd[]){m_preg(reg1, M_DEF), m_preg(T_RDI, M_USE)}, 2, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[1], T_X64_RET, 0, 0, nullptr, 0, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[2], T_X64_JMP, 0, 0, (const m_opnd[]){m_blockop(b[3], M_NONE, 0)}, 1, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[3], T_X64_MOV, 8, 0, (const m_opnd[]){m_preg(in3 ? T_RCX : T_RBX, M_DEF), m_preg(T_RDI, M_USE)}, 2, M_NONE, nullptr) == G_OK);
+    CHECK(m_emit(&m, f, b[3], T_X64_RET, 0, 0, nullptr, 0, M_NONE, nullptr) == G_OK);
+    m_func_block(f, b[0])->bare = true;
+    m_func_block(f, b[1])->bare = in1;
+    m_func_block(f, b[2])->bare = in2;
+    m_func_block(f, b[3])->bare = in3;
+    m_func_block(f, b[2])->makes = makes2;
+    m_func_block(f, b[0])->makes = makes0;
+    g_arena a;
+    g_arena_init(&a, 0);
+    l_frame_out fo;
+    CHECK(l_x64_frame(&m, f, &a, &fo) == G_OK);
+    g_sink diag = {.write = to_stderr, .err = G_OK};
+    const bool as_said = why ? fo.refused && strstr(fo.refused, why) : !fo.refused && m_verify_func(&m, fo.f3, true, &diag, nullptr) == G_OK;
+    CHECK(as_said);
+    if (!as_said) fprintf(stderr, "alloc_test: late frame, %s: %s\n", what, fo.refused ? fo.refused : "framed");
+    g_arena_free(&a);
+    m_mod_free(&m);
+}
+
+static void test_late_marks(void) {
+    late_case("made at a head", nullptr, true, false, false, false, false, T_RAX, false, false);
+    late_case("made before a jump", nullptr, true, true, false, false, false, T_RAX, true, false);
+    late_case("a call without a frame", "needs one", true, false, false, true, false, T_RAX, false, false);
+    late_case("a slot without a frame", "needs one", true, false, false, false, true, T_RAX, false, false);
+    late_case("rbx without a frame", "needs one", true, false, false, false, false, T_RBX, false, false);
+    late_case("bare after framed", "comes after one with a frame", true, false, true, false, false, T_RAX, false, false);
+    late_case("made before a jump to a bare block", "one place that has it", true, false, false, false, false, T_RAX, false, true);
+    printf("alloc_test: marks of blocks without a frame that cannot be followed are refused, with reasons\n");
+}
+
 static void test_frame_refused(void) {
     frame_case(0, nullptr);
     frame_case(1, "names rbp or rsp");
@@ -1068,6 +1123,7 @@ int main(int argc, char **argv) {
     for (unsigned k = 0; k < 4; k++) test_moves(n, k & 1, k & 2);
     test_refused();
     test_frame_refused();
+    test_late_marks();
     unsigned bad_funcs = 0;
     for (unsigned k = 0; k < n; k++) {
         rng = 0x1234567ull + k * 7919;

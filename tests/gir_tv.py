@@ -14,6 +14,8 @@ Exit codes:
 """
 import argparse
 import concurrent.futures
+import copy
+import dataclasses
 import os
 import re
 import struct
@@ -114,9 +116,11 @@ class Module:
     loops: list["LoopRun"] = field(default_factory=list)  # the loops met, in the order written
     prods: list[tuple] = field(default_factory=list)  # (a, b): what plain multiplications were given
     cmps: list[tuple] = field(default_factory=list)  # (a, b): what comparisons were given
+    places: list = field(default_factory=list)  # what ptradd gave
     quots: list[tuple] = field(default_factory=list)  # (signed, a, d, a/d): divisions by a constant left as unknowns
     cut: set[str] = field(default_factory=set)  # functions whose calls stay events (verify_modules)
     unfold: dict[str, int] = field(default_factory=dict)  # but calls of itself followed so many levels deep
+    leads: dict[str, Func] = field(default_factory=dict)  # what stands for a call of a function that asks first (lead)
     prune: bool = False  # calls that no input reaches are no events: following a call can show it
     symbols: set[str] = field(default_factory=set)  # whose address was taken
     side: str = ""  # put into the names of what a loop carries and gives, where they are not taken to be equal
@@ -126,6 +130,8 @@ class Module:
     bounds: list[tuple] = field(default_factory=list)  # (place in trace, claim): each access is inside its object
     returns: int = 0  # how many returns of the function itself were met
     shown: set[int] = field(default_factory=set)  # slots whose address goes where it is not followed
+    kept: dict[str, bytes] = field(default_factory=dict)  # data that holds what it began with (kept_data)
+    rounds: bool = False  # loops that constants alone end are run round by round, not from any state
     highs: list[tuple] = field(default_factory=list)  # (signed, a, m, high half of a*m), for a constant m likewise
 
 
@@ -139,7 +145,7 @@ TOK_RE = re.compile(
     | (?P<SYM>@[A-Za-z0-9_.$]+|@"(?:\\.|[^"\\])*")
     | (?P<VAL>%[A-Za-z0-9_.$]+)
     | (?P<ST>\$[A-Za-z0-9_.$]+)
-    | (?P<LOC>![0-9]+:[0-9]+(?:[ ]@(?:"[^"]*"|[^\s"]+))?)
+    | (?P<LOC>!-|![0-9]+:[0-9]+(?:[ ]@(?:"[^"]*"|[^\s"]+))?)
     | (?P<ARROW>->)
     | (?P<PUNCT>[(){},:=])
     | (?P<NUM>-?0x[0-9a-fA-F_]+(?:\.[0-9a-fA-F]+)?(?:p[+-]?[0-9]+)?|-?[0-9]+|-(?:inf|nan)\b)
@@ -195,6 +201,7 @@ def parse_gir(text: str) -> Module:
     lines = text.splitlines()
     raw_lines: list[tuple[int, list[tuple[str, str]], str]] = []
     all_certs: list[tuple[int, str]] = []
+    held = None  # the place the last place line gave
     for idx, line in enumerate(lines, 1):
         code, cert = strip_comment_and_certs(line)
         if cert is not None:
@@ -203,6 +210,13 @@ def parse_gir(text: str) -> Module:
         if not code.strip():
             continue
         toks = tokenize_line(code)
+        if toks and toks[0][0] == "WORD" and toks[0][1] == "func":
+            held = None
+        if toks and toks[0][0] == "LOC":  # a place line: for the statements below
+            held = None if toks[0][1] == "!-" else toks[0]
+            continue
+        if toks and held and toks[0][1] not in ("}", "case", "default") and not any(k == "LOC" for k, _ in toks):
+            toks.insert(len(toks) - (toks[-1] == ("PUNCT", "{")), held)
         if toks:
             raw_lines.append((idx, toks, code.strip()))
 
@@ -500,8 +514,8 @@ def parse_gir(text: str) -> Module:
             dname = toks[1][1]
             raw = b""
             for tk, tv in toks[2:]:
-                if tk == "STR":
-                    raw = bytes(tv[1:-1], "latin1")
+                if tk == "STR":  # the bytes in hex
+                    raw = bytes.fromhex(tv[1:-1])
             mod.data[dname] = raw
         elif head == "extern":
             mod.externs.add(toks[1][1])
@@ -2220,6 +2234,137 @@ def unknown_code(mod: "Module", st: ExecState, act, parts: list) -> int:
     return k
 
 
+def lead(fn: Func) -> Func | None:
+    """What stands for a call of fn that begins with a question one answer to which ends it: all it does up to there
+    and the way out, and on the other way the call itself. That is the same as the call where what comes before the
+    question only computes, reads and checks: done twice in a row it gives the same. None for any other function."""
+    before = {"const", "symaddr", "add", "sub", "mul", "and", "or", "xor", "shl", "shr", "ptradd", "icmp", "select", "zext", "sext",
+              "trunc", "bitcast", "addo", "subo", "mulo", "fact", "trapif", "load"}
+    at = next((k for k, nd in enumerate(fn.body) if nd.op == "if"), None)
+    if at is None or any(nd.op.partition(".")[0] not in before or "volatile" in nd.flags for nd in fn.body[:at]):
+        return None
+    q, rest = fn.body[at], fn.body[at + 1:]
+
+    def ends(arm: list[Node]) -> bool:
+        if any(nd.op.partition(".")[0] not in before for nd in arm[:-1]):
+            return False
+        return arm[-1].op == "return" or (arm[-1].op == "exit" and arm[-1].exit_k == 0 and len(rest) == 1 and rest[0].op == "return")
+
+    way = [ends(q.body), ends(q.else_body)]
+    if not any(way):
+        return None
+    gives = [ValDecl(("$" if t == "st" else "%") + f"lead{k}", t) for k, t in enumerate(fn.ret_tys)]
+    passed = " ".join("," for _ in fn.params[1:])
+    call = [Node(gives, "call", [p for p, _, _ in fn.params], {"passed": passed}, {"itself"}, sym=fn.name),
+            Node([], "return", [g.name for g in gives], {}, set())]
+    arms = (q.body, call) if way[0] else (call, q.else_body)
+    after = [] if (q.body if way[0] else q.else_body)[-1].op == "return" else rest
+    return Func(fn.name, fn.params, fn.ret_tys, fn.attrs, [*fn.body[:at], dataclasses.replace(q, body=arms[0], else_body=arms[1]), *after])
+
+
+def asked_first(nodes: list[Node], fn: str) -> list[Node]:
+    """The calls of fn that are all one arm of an if does."""
+    out = []
+    for nd in nodes:
+        out += [b[0] for b in (nd.body, nd.else_body) if nd.op == "if" and len(b) == 2 and b[0].op == "call" and b[0].sym == fn]
+        for b in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)):
+            out += asked_first(b, fn)
+    return out
+
+
+def kept_data(mod: "Module") -> dict[str, bytes]:
+    """The data no program text can write: every address of it goes only to loads, to the source of a memcpy, to
+    comparisons, or is added to, handed round loops and out of regions, or given to a function of the module that does
+    no more with it."""
+    names: dict[tuple, set] = {}  # (function, value): what it is handed on to, as (function, value); None: anything
+    held: dict[tuple, str] = {}
+
+    def look(fn: Func, nodes: list[Node], outer: list[Node]) -> None:
+        for nd in nodes:
+            op = nd.op.split(".")[0]
+            for k, v in enumerate(nd.args if op != "loop" else []):
+                to: set = names.setdefault((fn.name, v), set())
+                if op in ("exit", "next"):
+                    given = [p for p, _, _ in outer[-1 - nd.exit_k].params] if op == "next" else [r.name for r in outer[-1 - nd.exit_k].results]
+                    to.add((fn.name, given[k]))
+                elif op == "ptradd" and k == 0:
+                    to.add((fn.name, nd.results[0].name))
+                elif op == "call" and nd.sym in mod.funcs and not any(how for _, _, how in mod.funcs[nd.sym].params):
+                    to.add((nd.sym, mod.funcs[nd.sym].params[k][0]))
+                elif not (op == "icmp" or (op == "load" and "volatile" not in nd.flags) or (op == "memcpy" and k == 1 and "volatile" not in nd.flags)):
+                    to.add(None)
+            for p, _, v in nd.params:
+                names.setdefault((fn.name, v), set()).add((fn.name, p))
+            if op == "symaddr" and nd.args[0] in mod.data:
+                held[fn.name, nd.results[0].name] = nd.args[0]
+            for arm in (nd.body, nd.else_body, nd.default_body, *(b for _, b in nd.cases)):
+                look(fn, arm, [*outer, nd])
+
+    for fn in mod.funcs.values():
+        look(fn, fn.body, [])
+    lost = set()
+    for at, sym in held.items():
+        seen, todo = {at}, [at]
+        while todo:
+            for to in names.get(todo.pop(), ()):
+                if to is None:
+                    lost.add(sym)
+                elif to not in seen:
+                    seen.add(to)
+                    todo.append(to)
+    return {s: raw for s, raw in mod.data.items() if s not in lost}
+
+
+def kept_bytes(mod: "Module", addr, nbytes: int):
+    """What a load of so many bytes at addr gives where that is a known place in kept data, else None."""
+    if not mod.kept:
+        return None
+    e = z3.simplify(addr)
+    at, name = 0, e
+    if z3.is_app_of(e, z3.Z3_OP_BADD) and e.num_args() == 2 and z3.is_bv_value(e.arg(0)):
+        at, name = e.arg(0).as_long(), e.arg(1)
+    raw = mod.kept.get(str(name)[5:]) if z3.is_const(name) and str(name).startswith("addr_") else None
+    if raw is None or at + nbytes > len(raw):
+        return None
+    return bv_val(int.from_bytes(raw[at:at + nbytes], "little"), 8 * nbytes)
+
+
+ROUNDS = 17
+
+
+def round_by_round(nd: Node, st: "ExecState", act, ptr_bits: int, base: list[int], ranges: list, mod: "Module", stack: tuple, up: int | None):
+    """The state after a loop that starts from a constant and is found to end within ROUNDS rounds, each run from what
+    the one before gave; None for any other loop. It is tried on a copy of what is noted of the run."""
+    held = [p for p in nd.params if p[1] != "st"]
+    if not any(z3.is_bv_value(z3.simplify(st.env[v])) for _, _, v in held) or count_ops_in_nodes(nd.body, "loop") or count_ops_in_nodes(nd.body, "slot"):
+        return None
+
+    def run(noted: "Module", base: list[int], ranges: list):
+        now = st.clone()
+        now.exited, now.exits, now.returned = z3.BoolVal(False), {}, z3.Not(act)
+        given = [st.env[v] for _, _, v in held]
+        for _ in range(ROUNDS):
+            for (p, t, _), v in zip(held, given):
+                now.env[p], now.tys[p] = z3.simplify(v), t
+            now.nexted, now.next_vals = z3.BoolVal(False), []
+            now = exec_nodes(nd.body, now, ptr_bits, base, ranges, mod=noted, stack=stack, up=up)
+            if z3.is_false(z3.simplify(now.nexted)) or never(now.nexted):
+                now.nexted, now.next_vals = z3.BoolVal(False), []
+                return now
+            given = now.next_vals
+            if not any(z3.is_bv_value(z3.simplify(where(now.nexted, v))) for v in given):
+                return None
+            given = [where(now.nexted, v) for v in given]
+        return None
+
+    trial = copy.copy(mod)
+    for f in dataclasses.fields(mod):
+        v = getattr(mod, f.name)
+        if isinstance(v, (list, set, dict)):
+            setattr(trial, f.name, copy.copy(v))
+    return run(mod, base, ranges) if run(trial, list(base), list(ranges)) is not None else None
+
+
 def exec_nodes(
     nodes: list[Node],
     st: ExecState,
@@ -2250,6 +2395,8 @@ def exec_nodes(
         deep = callee is not None and 0 < stack.count(callee.name) <= mod.unfold.get(callee.name, 0)
         if callee is not None and not deep and (callee.name in stack or callee.name in mod.cut):
             callee = None
+        if op == "call" and callee is None and mod and nd.sym in mod.leads and "itself" not in nd.flags:
+            callee = mod.leads[nd.sym]
         if op == "call" and callee is None and mod and mod.prune and never(act):
             for r in nd.results:  # nobody asks what a call that is not made gives
                 if r.ty != "st":
@@ -2307,7 +2454,9 @@ def exec_nodes(
             note_access(mod, nd, act, addr, nb, ptr_bits, False)
             root, al = root_of(st, nd.args[0]), parse_int_lit(nd.attrs.get("align", "1"))
             bound(mod, act, addr, nb, root, al)
-            v = where(act, z3_load(live, addr, nb, root, al))
+            v = kept_bytes(mod, addr, nb) if val_res.ty in TY_INT_BITS and "volatile" not in nd.flags else None
+            if v is None:
+                v = where(act, z3_load(live, addr, nb, root, al))
             st.env[val_res.name] = v
             st.tys[val_res.name] = val_res.ty
             if "volatile" in nd.flags:
@@ -2333,6 +2482,7 @@ def exec_nodes(
             a = st.env[nd.args[0]]
             b = st.env[nd.args[1]]
             st.env[nd.results[0].name] = a + b
+            mod.places.append(a + b)
             st.tys[nd.results[0].name], st.tys["root", nd.results[0].name] = "ptr", root_of(st, nd.args[0])
             continue
 
@@ -2449,6 +2599,16 @@ def exec_nodes(
             end_region(done, nd, [inner], act)
             st = done
             continue
+
+        if op == "loop" and mod.rounds:
+            ran = round_by_round(nd, st, act, ptr_bits, slot_base_counter, slot_ranges, mod, stack, inner_up)
+            if ran is not None:
+                done = ran.clone()
+                done.returned = z3.If(act, ran.returned, st.returned)
+                done.exited, done.exits = st.exited, dict(st.exits)
+                end_region(done, nd, [ran], act)
+                st = done
+                continue
 
         if op == "loop":
             # One round from any state stands for them all (LoopRun)
@@ -2711,6 +2871,7 @@ def build_func_summary(mod: Module, fn: Func, init_params: list, init_mem):
     mod.shown = set()
     for _ in range(2):
         mod.touched, mod.claims, mod.events, mod.loops, mod.quots, mod.highs, mod.symbols, mod.prods, mod.cmps = [], [], [], [], [], [], set(), [], []
+        mod.places = []
         mod.trace, mod.slots, mod.bounds, mod.slot_plan = [], [], [], plan
         slot_ranges: list[tuple[int, int]] = []
         env, tys = {}, {}
@@ -2859,6 +3020,36 @@ def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, ow
                         out += new
         return out
 
+    def linear(e):
+        """e with shifts by a number written as products, also once simplified: what multiplying out can take apart."""
+        done: dict[int, tuple] = {}
+        def go(t):
+            if t.get_id() not in done:
+                u = t.decl()(*map(go, t.children())) if t.num_args() and z3.is_app(t) and not z3.is_array(t) else t
+                w = u.size() if z3.is_bv(u) else 0
+                if z3.is_app_of(u, z3.Z3_OP_BSHL) and z3.is_bv_value(u.arg(1)) and u.arg(1).as_long() < w:
+                    u = u.arg(0) * bv_val(1 << u.arg(1).as_long(), w)
+                elif (z3.is_app_of(u, z3.Z3_OP_CONCAT) and u.num_args() == 2 and z3.is_bv_value(u.arg(1)) and u.arg(1).as_long() == 0
+                      and z3.is_app_of(u.arg(0), z3.Z3_OP_EXTRACT) and u.arg(0).params() == [w - 1 - u.arg(1).size(), 0] and u.arg(0).arg(0).size() == w):
+                    u = u.arg(0).arg(0) * bv_val(1 << u.arg(1).size(), w)
+                done[t.get_id()] = t, u
+            return done[t.get_id()][1]
+        return go(e)
+
+    def walking(k: int, bl, al) -> list:
+        """The guesses that a parameter of AFTER is an address BEFORE makes in loop k of what it carries and of values
+        from before it (the pass "walk")."""
+        out, own_names = [], {str(p): i for i, p in enumerate(bl.params)}
+        for t in {z3.simplify(p).get_id(): p for p in b_mod.places}.values():
+            names = {str(v) for v in z3util.get_vars(t)}
+            if not names & set(own_names) or not all(str(v) in own_names or older(v, k) for v in z3util.get_vars(t)):
+                continue
+            new = [lambda b, m, a, j=j, t=t: a[j] == z3.substitute(t, *zip(bl.params, b))
+                   for j, q in enumerate(al.params) if q.size() == t.size() and (j >= len(bl.params) or not few)]
+            products.extend(new)
+            out += new
+        return out
+
     def bounds_of(k: int, params: list) -> list:
         """The guesses that a value BEFORE carries round loop k, or leaves it with, stays below something older."""
         def from_before(x) -> bool:
@@ -2879,16 +3070,23 @@ def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, ow
 
     products: list = []
 
-    def by_cases(e, depth: int = 6) -> bool:
-        """Whether e holds by multiplying out, (i + 1) * n = i * n + n, on each side of the conditions in it."""
-        e = z3.simplify(e, som=True)
+    def by_cases(e, when, depth: int = 6) -> bool:
+        """Whether e holds by multiplying out, (i + 1) * n = i * n + n, on each side of the conditions in it on
+        which `when` can hold."""
+        if z3.is_false(when):
+            return True
+        for _ in range(3):  # what `when` says is so, said of e: a part found true may make another one plain
+            says = when.children() if z3.is_and(when) else [when]
+            e = z3.simplify(z3.substitute(e, *((x.arg(0), z3.BoolVal(False)) if z3.is_not(x) else (x, z3.BoolVal(True)) for x in says if not z3.is_true(x))))
+        e = z3.simplify(linear(e), som=True)
         if z3.is_true(e) or z3.is_false(e) or depth == 0:
             return z3.is_true(e)
         todo, seen = [e], set()
         while todo:
             t = todo.pop(0)
             if z3.is_app_of(t, z3.Z3_OP_ITE):
-                return all(by_cases(z3.substitute(e, (t.arg(0), z3.BoolVal(side))), depth - 1) for side in (True, False))
+                return all(by_cases(z3.substitute(e, (t.arg(0), z3.BoolVal(side))), z3.simplify(z3.substitute(when, (t.arg(0), z3.BoolVal(side)))), depth - 1)
+                           for side in (True, False))
             if t.get_id() not in seen:
                 seen.add(t.get_id())
                 todo += t.children()
@@ -2898,6 +3096,7 @@ def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, ow
     heads, tails = [], []
     for k, (bl, al) in enumerate(zip(b_mod.loops, a_mod.loops)):
         heads.append(shapes(sizes(bl.params), sizes(al.params), bl, al, bl.mem) + (carried_products(k, bl, al) if len(al.params) > len(bl.params) else [])
+                     + (walking(k, bl, al) if len(al.params) > len(bl.params) or not few else [])
                      + (bounds_of(k, bl.params) if ordered else []))
         tails.append({lv: shapes(sizes(v), sizes(al.results[lv][1]), None, None, bl.mem) + left_with(k, lv) + (bounds_of(k, v) if ordered else [])
                       for lv, (_, v) in bl.results.items() if lv in al.results})
@@ -2906,7 +3105,7 @@ def relate_loops(b_mod: Module, a_mod: Module, solver, fixed, to_prove: list, ow
         """Drops the guesses that are not proved of this state. Whether any was."""
         full = (len(b), len(a)) == n
         claims = [(g, g(b, mem, a) if full else z3.BoolVal(False)) for g in guesses]
-        plainly = [g for g, c in claims if any(g is p for p in products) and by_cases(clear(c))]
+        plainly = [g for g, c in claims if any(g is p for p in products) and by_cases(clear(c), clear(when))]
         claims = [(g, c) for g, c in claims if not any(g is p for p in plainly)]
         dropped = False
         while claims:
@@ -3142,7 +3341,8 @@ def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeou
     AFTER left as an event: two such events are the same call, by the very equality shown for each function of that
     name (induction on the depth of the calls), so all of them must hold. Where a function in AFTER has more calls of
     itself, it is tried with those in BEFORE followed one level, then two: a call is what the body does, so BEFORE
-    says the same so written, and the calls left are events by the same induction. What `one_value` finds is left out
+    says the same so written, and the calls left are events by the same induction. Where AFTER asks before it calls what
+    the callee asks first, every other call is taken for its `lead` in both. What `one_value` finds is left out
     of both first, unless `bare`."""
     def selfs(mod: Module, fn: str) -> int:
         def count(nodes: list[Node]) -> int:
@@ -3159,6 +3359,9 @@ def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeou
         for mod in (b_mod, a_mod):
             for fn in mod.funcs.values():
                 fills(fn, mod.ptr_bits, timeout_ms)
+    # Both are asked: what AFTER may not write is no promise about BEFORE
+    kept = [kept_data(mod) for mod in (b_mod, a_mod)]
+    b_mod.kept = a_mod.kept = {s: raw for s, raw in kept[0].items() if kept[1].get(s) == raw}
     targets = [func_filter] if func_filter else sorted(b_mod.funcs.keys())
     if any(fn not in b_mod.funcs for fn in targets):
         return False, f"no function {func_filter} in BEFORE"
@@ -3167,7 +3370,29 @@ def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeou
         b_mod.cut = a_mod.cut = cut
         for fn in targets:
             if fn not in got or not got[fn][0]:
+                heads = [lead(mod.funcs[fn]) for mod in (b_mod, a_mod)] if cut and fn in a_mod.funcs else [None]
+                asked = [asked_first(mod.funcs[fn].body, fn) for mod in (b_mod, a_mod)] if all(heads) else [[], []]
+                if len(asked[1]) > len(asked[0]):
+                    for nd in (*asked[0], *asked[1]):  # nothing is gained by asking again
+                        nd.flags.add("itself")
+                    b_mod.leads, a_mod.leads = {fn: heads[0]}, {fn: heads[1]}
+                    b_mod.prune = a_mod.prune = True
+                    for deep in (0, 1, 2):
+                        if deep and (got[fn][0] or selfs(a_mod, fn) <= selfs(b_mod, fn)):
+                            break
+                        b_mod.unfold = {fn: deep}
+                        got[fn] = verify_func(b_mod, a_mod, fn, timeout_ms)
+                    b_mod.leads, a_mod.leads, b_mod.unfold = {}, {}, {}
+                    b_mod.prune = a_mod.prune = False
+                    if got[fn][0]:
+                        continue
+                    if "FAIL unknown" in got[fn][1]:  # out of time: the ways below know less of the calls, and what
+                        got[fn] = (False, got[fn][1] + " (asked before the calls)")  # they find need not be so
+                        continue
                 got[fn] = verify_func(b_mod, a_mod, fn, timeout_ms)
+                if not got[fn][0] and len(b_mod.loops) > len(a_mod.loops):
+                    b_mod.rounds = a_mod.rounds = True
+                    got[fn] = verify_func(b_mod, a_mod, fn, timeout_ms)
                 if not got[fn][0] and a_mod.loops and len(a_mod.loops) == len(b_mod.loops):
                     again = verify_func(b_mod, a_mod, fn, timeout_ms, related=True)
                     got[fn] = again if again[0] else (False, f"{got[fn][1]}; related: {again[1]}")
@@ -3177,6 +3402,7 @@ def verify_modules(b_mod: Module, a_mod: Module, func_filter: str | None, timeou
                         again = verify_func(b_mod, a_mod, fn, timeout_ms)
                         got[fn] = again if again[0] else (False, f"{got[fn][1]}; {deep} level(s) deep: {again[1]}")
                         b_mod.unfold, b_mod.prune, a_mod.prune = {}, False, False
+                b_mod.rounds = a_mod.rounds = False
         if not cut and all(ok for ok, _ in got.values()):
             break
     b_mod.cut = a_mod.cut = set()
@@ -3311,6 +3537,36 @@ def verify_texts(pair: tuple) -> tuple[bool, str]:
 
 def run_selftest(timeout_ms: int) -> tuple[bool, str]:
     positives = [
+        (
+            "place_lines",
+            """gir 1 ptrbits=64
+file 0 "a.low"
+func @f(%x: i64) -> (i64) {
+  %c: i1 = icmp.eq %x, %x !0:3
+  %r: i64 = if %c !0:3 {
+    yield %x !0:4 @g
+  } else {
+    %z: i64 = const 0
+    yield %z
+  }
+  return %r
+}""",
+            """gir 1 ptrbits=64
+file 0 "a.low"
+func @f(%x: i64) -> (i64) {
+  !0:3
+  %c: i1 = icmp.eq %x, %x
+  %r: i64 = if %c {
+    !0:4 @g
+    yield %x
+  } else {
+    !-
+    %z: i64 = const 0
+    yield %z
+  }
+  return %r
+}""",
+        ),
         (
             "const_fold",
             """gir 1 ptrbits=64
@@ -5146,8 +5402,135 @@ func @f(%n: i32, %k: i32, %q: i32, $s) -> (i32, st) {
     negatives.append(("a product that grows by something else", product, summed.replace("add %m, %k", "add %m, %n")))
     negatives.append(("a product carried one round ahead", product, summed.replace("xor %a, %m\n", "xor %a, %m2\n")))
 
+    rows = """gir 1 ptrbits=64
+func @f(%p: ptr, %w: i64, %n: i64, %from: i64, %d: i64, $s) -> (i64, st) {
+  %z: i64 = const 0
+  %c: i64 = const 3
+  START
+  %r: i64, $e = loop (%i: i64 = %from, %a: i64 = %z, MORE$l = $s) {
+    %go: i1 = icmp.uge %i, %n
+    if %go {
+      exit 1, %a, $l
+    } else {
+      yield
+    }
+    PLACE
+    %x: i64, $m = load %q, $l align=1
+    %b: i64 = xor %a, %x
+    %j: i64 = add %i, %d
+    next %j, %b, NEXT$m
+  }
+  return %r, $e
+}"""
+    walked = (rows.replace("START", "%t0: i64 = add %w, %from\n  %u0: i64 = shl %t0, %c\n  %q0: ptr = ptradd %p, %u0\n  %e8: i64 = shl %d, %c")
+              .replace("MORE", "%q: ptr = %q0, ").replace("PLACE", "%q2: ptr = ptradd %q, %e8").replace("NEXT", "%q2, "))
+    rows = rows.replace("START", "").replace("MORE", "").replace("PLACE", "%t: i64 = add %w, %i\n    %u: i64 = shl %t, %c\n    %q: ptr = ptradd %p, %u").replace("NEXT", "")
+    positives.append(("an address carried as a pointer", rows, walked))
+    negatives.append(("a pointer carried from another beginning", rows, walked.replace("add %w, %from", "add %w, %z")))
+    negatives.append(("a pointer that grows by something else", rows, walked.replace("%e8: i64 = shl %d, %c", "%e8: i64 = shl %n, %c")))
+    negatives.append(("a pointer carried one round ahead", rows, walked.replace("load %q,", "load %q2,")))
+
+    word = """gir 1 ptrbits=64
+trap 1 "x" exit=1
+data @w x"0503" align=1
+func @f(%p: ptr, %a: i8, $s) -> (i8, st) {
+  %t: ptr = symaddr @w
+  %z: i64 = const 0
+  %o: i64 = const 1
+  %n: i64 = const 2
+  %r: i8, $e = loop (%i: i64 = %z, %b: i8 = %a, $l = $s) {
+    %end: i1 = icmp.uge %i, %n
+    if %end {
+      exit 1, %b, $l
+    } else {
+      yield
+    }
+    %q: ptr = ptradd %t, %i
+    %x: i8, $1 = load %q, $l align=1
+    %y: i8 = xor %b, %x
+    %u: ptr = ptradd %p, %i
+    $2 = store %u, %y, $1 align=1
+    %j: i64 = add %i, %o
+    next %j, %y, $2
+  }
+  OTHER
+  return %r, $e
+}
+"""
+    said = """gir 1 ptrbits=64
+trap 1 "x" exit=1
+data @w x"0503" align=1
+func @f(%p: ptr, %a: i8, $s) -> (i8, st) {
+  %o: i64 = const 1
+  %k: i8 = const 5
+  %h: i8 = const 6
+  %y: i8 = xor %a, %k
+  $1 = store %p, %y, $s align=1
+  %u: ptr = ptradd %p, %o
+  %v: i8 = xor %a, %h
+  $2 = store %u, %v, $1 align=1
+  return %v, $2
+}
+"""
+    positives.append(("a loop over a literal unrolled", word.replace("  OTHER\n", ""), said))
+    negatives.append(("a literal read wrong", word.replace("  OTHER\n", ""), said.replace("const 6", "const 7")))
+    negatives.append(("a loop over a literal one round short", word.replace("  OTHER\n", ""), said.replace("return %v", "return %y")))
+    writes = "func @g(%v: i8, $s) -> (st) {\n  %t: ptr = symaddr @w\n  $1 = store %t, %v, $s align=1\n  return $1\n}\n"
+    negatives.append(("bytes another function writes taken for a literal", word.replace("  OTHER\n", "") + writes, said + writes))
+    lent = "func @g($s) -> (ptr, st) {\n  %t: ptr = symaddr @w\n  return %t, $s\n}\n"
+    negatives.append(("bytes whose address is given away taken for a literal", word.replace("  OTHER\n", "") + lent, said + lent))
+    endless = word.replace("  OTHER\n", "").replace("const 2", "const 200")
+    negatives.append(("a loop of many rounds taken for two", endless, said))
+
+    # what a function asks first, asked before it calls itself; %SET is what it does before
+    tree = """gir 1 ptrbits=64
+trap 1 "deep" exit=1
+func @f(%t: ptr, %n: i64, %d: i64, $s) -> (i64, st) {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %max: i64 = const 99
+  %e: i64 = add %d, %one
+  %c: i1 = icmp.ugt %e, %max
+  $a = trapif %c, $s code=1
+SET  %q: i1 = icmp.eq %n, %zero
+  if %q {
+    return %d, $b
+  } else {
+    yield
+  }
+  %l: i64, $l = load %t, $b align=8
+CALLS  %r: i64 = xor %x, %y
+  return %r, $y
+}
+"""
+    plain = "  %x: i64, $x = call @f(%t, %l, %e, $l)\n  %y: i64, $y = call @f(%t, %x, %e, $x)\n"
+    ask = lambda v, n, s: (f"  %{v}e: i64 = add %e, %one\n  %{v}c: i1 = icmp.ugt %{v}e, %max\n  ${v}a = trapif %{v}c, {s} code=1\n"
+                           f"  %{v}q: i1 = icmp.eq {n}, %zero\n  %{v}: i64, ${v} = if %{v}q {{\n    yield %e, ${v}a\n  }} else {{\n"
+                           f"    %{v}r: i64, ${v}r = call @f(%t, {n}, %e, ${v}a)\n    yield %{v}r, ${v}r\n  }}\n")
+    reads = "  %u: i64, $b = load %t, $a align=8\n"
+    writes_ = "  %u: i64, $u = load %t, $a align=8\n  %w: i64 = add %u, %one\n  $b = store %t, %w, $u align=8\n"
+    one, two_ = tree.replace("CALLS", plain), tree.replace("CALLS", ask("x", "%l", "$l") + ask("y", "%x", "$x"))
+    positives.append(("a question asked before the call", one.replace("SET", reads), two_.replace("SET", reads)))
+    for what, was, now in (("another answer than the callee's", "yield %e, $ya", "yield %d, $ya"), ("another question than the callee's", "icmp.eq %x, %zero", "icmp.eq %x, %one"),
+                           ("a check of the callee's left out", "$xa = trapif %xc,", "$xa = trapif %q,"),
+                           ("the call where the answer ends it", "%yq: i1 = icmp.eq", "%yq: i1 = icmp.ne")):
+        assert was in two_
+        negatives.append((what, one.replace("SET", reads), two_.replace(was, now).replace("SET", reads)))
+    negatives.append(("a question behind a store asked without it", one.replace("SET", writes_), two_.replace("SET", writes_)))
+    twice = two_.replace("SET", writes_)
+    for v in "xy":  # the store and all: the callee then does it again
+        twice = twice.replace(f"  %{v}q: i1", f"  %{v}u: i64, ${v}u = load %t, ${v}a align=8\n  %{v}w: i64 = add %{v}u, %one\n  ${v}b = store %t, %{v}w, ${v}u align=8\n  %{v}q: i1")
+        twice = twice.replace(f"yield %e, ${v}a", f"yield %e, ${v}b").replace(f"%e, ${v}a)", f"%e, ${v}b)")
+    negatives.append(("a question behind a store asked with it", one.replace("SET", writes_), twice))
+
     # what must be shown gets time enough for a busy machine; what must be refused is refused without an answer too
     ample = max(timeout_ms, 60000)
+    def places(nodes):
+        return [x for n in nodes for x in [(n.op, n.loc), *places(n.body or []), *places(n.else_body or [])]]
+
+    at_ends, above = (places(next(iter(parse_gir(t).funcs.values())).body) for t in positives[0][1:])
+    if at_ends != above:
+        return False, f"selftest FAIL place lines: {above}, not {at_ends}"
     pairs = [(b, a, ample) for _, b, a in positives] + [(b, a, timeout_ms) for _, b, a in negatives] + [(b, a, ample, True) for _, b, a in one_ways]
     with concurrent.futures.ProcessPoolExecutor(min(5, os.cpu_count() or 1)) as pool:
         rules = pool.submit(prove_rules, ample)

@@ -7,6 +7,32 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+Compiling takes a third of the time, functions that need no frame have none, and `.gir` says a place once.
+
+### Added
+- `.gir`: a line that is only a place, `!0:42`, gives it to the statements below, up to the next such line or the end of the
+  function; `!-` ends it. What Lowent writes is 21% shorter so, and its largest module reads in two thirds of the time.
+- `--libc none`: `memmove`, on every target, for C objects and front ends that call it.
+
+### Changed
+- Compiling at `-O1` takes a third of the time over what Lowent writes, a fifth for its largest modules. The code is the same.
+- An address an innermost loop makes anew each round out of a row and its counter is carried as a pointer (`walk`), and a counter
+  that then only counts is gone: `matmul` takes 8% less time.
+- A comparison with a short literal, a call such as `same(s, "GET")`, is written out byte by byte with constants (`literal`): `http`
+  takes 5% less time, and Lowent's modules are a little smaller.
+- A function that calls itself twice or more and begins with a question, as in `if n < 2 return n`, is asked it before each such
+  call (`ask`); a call that would end at once is not made: `fib` takes 23% less time.
+- x86-64 Linux and aarch64 at `-O1`: a function makes its frame, and saves registers, only on the ways through it that need them. One
+  that asks something and returns, or that calls nothing but on its way to a trap, returns without. Windows' unwinder wants the
+  frame at the top, so code for Windows is as before.
+- aarch64 at `-O1`: 13% fewer instructions in what Lowent writes. Neighbouring loads and stores become `ldp` and `stp`, a branch
+  on zero, on the sign or on one bit is one instruction, a shift and a mask are `ubfx`, and a function that calls nothing and
+  keeps nothing on the stack has no frame.
+- `lowend fmt` and `lowend opt` write places so, where they change, not at the end of every line. Places at the ends of lines
+  are read as before, so every text of 0.2.0 still reads and means the same; 0.2.0 does not read the new lines.
+
 ## [0.2.0] - 2026-12-30
 
 Faster code, traps that name the function, and a public tree without made files.
