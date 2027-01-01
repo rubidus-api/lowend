@@ -7,6 +7,18 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-01
+
+Fewer checks and reads in the code it makes, and loops over rows no longer depend on where they land. The C API and `.gir` are as in 0.4.0.
+
+### Changed
+- `order` knows that a place in a ring, `c == end ? 0 : c`, is below its end whichever way round the comparison is written:
+  `hash` takes 6% less time.
+- `loads` no longer forgets what was read because of a write in an arm that leaves for further out: `msort` takes 2% less time,
+  `reactor` 3% less, `json` 2% more.
+- On x86-64 a loop of one block over rows of 16 bytes begins on a 32-byte boundary. Where it fell badly before, it could take 1.9
+  times as long. Code is about 0.2% larger.
+
 ## [0.4.0] - 2027-01-01
 
 Text is compared and searched many bytes at a time, and tasks change stacks without the C library.

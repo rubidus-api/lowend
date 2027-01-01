@@ -50,6 +50,7 @@ typedef struct {
     uint64_t keeps, pn_free; /* the registers a function gives back as they were; those of them an internal
                               * callee need not (L_F_PRESERVE_NONE); no keeps: every frame is made at the top */
     const char *align;      /* the line that aligns a function */
+    const char *align_rows; /* the line that aligns a loop over rows of 16 bytes (l_layout.h), or null */
     bool coff;              /* the object is COFF: its directives, .seh_* notes, and a word for the
                              * address of each extern the code takes (T_REF_PREFIX) */
 } l_backend;

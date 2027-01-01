@@ -20,7 +20,7 @@ extern "C" {
 
 #define LOWEND_VERSION_MAJOR 0
 #define LOWEND_VERSION_MINOR 4
-#define LOWEND_VERSION_PATCH 0
+#define LOWEND_VERSION_PATCH 1
 
 typedef enum {
     LOWEND_OK = 0,

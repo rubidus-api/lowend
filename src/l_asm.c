@@ -320,6 +320,7 @@ static void put_func(W *w, uint32_t s, const m_func *f, uint32_t *order, const l
         }
         uint32_t next_b = (k + 1 < nb) ? order[k + 1] : M_NONE;
         const m_block *bk = m_func_block(f, b);
+        if (lay && lay->rows[b] && w->t->align_rows) g_put(w->o, w->t->align_rows);
         w->t->label(w->o, s, b);
         g_put(w->o, ":\n");
         bool remember = false;
@@ -558,11 +559,14 @@ g_err l_compile(const l_backend *t, const g_mod *g, m_mod *m, const bool *export
 static const char *const x64_gpr[16] = {"%rax", "%rcx", "%rdx", "%rbx", "%rsp", "%rbp", "%rsi", "%rdi",
                                         "%r8",  "%r9",  "%r10", "%r11", "%r12", "%r13", "%r14", "%r15"};
 
+/* control runs through these: nops of one byte, which both assemblers write alike */
+#define X64_ROWS "\t.p2align 5, 0x90\n"
+
 const l_backend *l_x64w_backend(void) {
     static const l_backend t = {
         .target = t_x64w_target, .lowering = l_x64w_lowering, .frame = l_x64_frame_ex, .sym_ok = t_sym_ok,
         .put_sym = t_put_sym, .label = t_label, .inst_text = t_x64_inst_text, .gpr = x64_gpr, .ngpr = 16,
-        .align = "\t.p2align 4, 0xcc\n", .coff = true,
+        .align = "\t.p2align 4, 0xcc\n", .align_rows = X64_ROWS, .coff = true,
     };
     return &t;
 }
@@ -573,6 +577,7 @@ const l_backend *l_x64_backend(void) {
         .put_sym = t_put_sym, .label = t_label, .inst_text = t_x64_inst_text, .gpr = x64_gpr, .ngpr = 16,
         .keeps = 1ull << T_RBX | L_X64_PN_FREE, .pn_free = L_X64_PN_FREE,
         .align = "\t.p2align 4, 0xcc\n", /* int3, not nops each assembler picks */
+        .align_rows = X64_ROWS,
     };
     return &t;
 }

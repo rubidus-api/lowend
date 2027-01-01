@@ -919,6 +919,31 @@ func @f(%p: ptr, %q: ptr, %x: i64, $s) -> (i64, st) {
 EOF
 [ "$(grep -c ' = load ' "$tmp/loads.after.gir")" = 3 ] || { echo "opt_tv: FAIL loads: not 3 loads left"; exit 1; }
 
+# an arm that writes and leaves changes nothing for what comes behind it
+verify_case leaves <<'EOF'
+gir 1 ptrbits=64
+func @f(%p: ptr, %q: ptr, %x: i64, $s) -> (i64, st) {
+  %a: i64, $1 = load %p, $s align=8
+  %b: i64, $2 = load %q, $1 align=8
+  %r: i64, $3 = block {
+    %c: i1 = icmp.ule %a, %b
+    if %c {
+      $4 = store %q, %x, $2 align=8
+      exit 1, %x, $4
+    } else {
+      yield
+    }
+    %d: i64, $5 = load %p, $2 align=8
+    $6 = store %q, %d, $5 align=8
+    yield %d, $6
+  }
+  %e: i64, $7 = load %p, $3 align=8
+  %g: i64 = add %e, %r
+  return %g, $7
+}
+EOF
+[ "$(grep -c ' = load ' "$tmp/leaves.after.gir")" = 3 ] || { echo "opt_tv: FAIL leaves: not 3 loads left"; exit 1; }
+
 verify_case classes <<'EOF'
 gir 1 ptrbits=64
 disjoint 1 2 cert=5

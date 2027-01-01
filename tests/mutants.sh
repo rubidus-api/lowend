@@ -839,11 +839,11 @@ fresh; sed -i 's#return d == 0 || aw == 0 || d < aw || 0 - d < bw;#return d == 0
 grep -qF -e '|| (bw == 0 && d);' "$tmp/t/src/g_pass_mem.c" || { echo 'mutants: FAIL  loads overlap mutant did not apply'; fail=1; }
 expect_fail "loads forgetting that a write may start before the place" test-core
 
-fresh; sed -i 's#if (op == G_LOOP) ld_forget_rgn(x, ni->sub_rgn, from);#(void)op;#' "$tmp/t/src/g_pass_mem.c"
+fresh; sed -i 's#if (op == G_LOOP) ld_forget_rgn(x, ni->sub_rgn, from, 0);#(void)op;#' "$tmp/t/src/g_pass_mem.c"
 grep -qF -e '            (void)op;' "$tmp/t/src/g_pass_mem.c" || { echo 'mutants: FAIL  loads loop mutant did not apply'; fail=1; }
 expect_fail "loads carrying a value into a loop that overwrites it" test-core
 
-fresh; sed -i 's#for (uint32_t s = 0; s < ni->nsub; s++) ld_forget_rgn(x, ni->sub_rgn + s, from);#(void)from;#' "$tmp/t/src/g_pass_mem.c"
+fresh; sed -i 's#for (uint32_t s = 0; s < ni->nsub; s++) ld_forget_rgn(x, ni->sub_rgn + s, from, 0);#(void)from;#' "$tmp/t/src/g_pass_mem.c"
 grep -qF -e '                (void)from;' "$tmp/t/src/g_pass_mem.c" || { echo 'mutants: FAIL  loads arm mutant did not apply'; fail=1; }
 expect_fail "loads keeping a value past an arm that overwrites it" test-core
 
@@ -1182,6 +1182,13 @@ exact_mutant "printer: a value of the function before still has its number" src/
 exact_mutant "loads: known after a block though one way out does not know it" src/g_pass_mem.c 'if (!k) o->k[i].live = false;' 'if (!k) (void)0;' test-core-units
 exact_mutant "loads: the last way out taken for all" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!ld_before(x, k.val, o->start)) {' test-core-units
 exact_mutant "loads: a value made inside a block asked for after it" src/g_pass_mem.c 'if (!same || !ld_before(x, k.val, o->start)) {' 'if (!same) {' test-core-units
+exact_mutant "loads: an arm that leaves taken for one that does not" src/g_pass_mem.c 'if (!ld_stays(x, rg, depth)) return;' '(void)ld_stays;' test-core-units
+exact_mutant "loads: the way out to right behind the node taken for one further out" src/g_pass_mem.c 'ni->aux <= depth)) return true;' 'ni->aux < depth)) return true;' test-core-units
+exact_mutant "loads: the next round forgotten" src/g_pass_mem.c 'if (ni->op == G_NEXT || (ni->op == G_EXIT && ni->aux <= depth))' 'if ((ni->op == G_EXIT && ni->aux <= depth))' test-core-units
+exact_mutant "loads: a way out counted from one node too near" src/g_pass_mem.c 'if (ld_stays(x, ni->sub_rgn + k, depth + 1)) return true;' 'if (ld_stays(x, ni->sub_rgn + k, depth)) return true;' test-core-units
+exact_mutant "layout: a loop over single numbers put on a boundary" src/l_layout.c 'in->width == 16 && k < in->nops' 'k < in->nops' test-core-tools
+exact_mutant "layout: a loop over rows not put on a boundary" src/l_layout.c 'again |= to && to->reg == b;' '(void)to;' test-core-tools
+exact_mutant "layout: what touches rows taken for a loop" src/l_layout.c 'out->rows[b] = again && wide;' 'out->rows[b] = wide;' test-core-tools
 exact_mutant "lanes: rows that lie over each other" src/g_pass_lanes.c 'two(x, G_OR, low, high, G_TY_I1)' 'two(x, G_OR, two(x, G_OR, low, high, G_TY_I1), go, G_TY_I1)' test-core-units
 exact_mutant "lanes: rounds that are no multiple of 16 bytes" src/g_pass_lanes.c 'num(x, G_TY_I64, 0ull - per)' 'num(x, G_TY_I64, 0ull - 1)' test-core-units
 exact_mutant "lanes: fewer than 16 bytes" src/g_pass_lanes.c 'go = asks(x, G_ICMP_UGE, m, num(x, G_TY_I64, per));' 'go = asks(x, G_ICMP_UGE, m, num(x, G_TY_I64, 1));' test-core-units
@@ -1398,6 +1405,8 @@ exact_mutant "order: a remainder never guessed of" src/g_pass_order.c 'if (ni->o
 exact_mutant "order: the state of a remainder left out not handed on" src/g_pass_order.c 'if (f != GOES && ni->nres > 1)' 'if (false)' test-core-units
 exact_mutant "order: a remainder that gives the end at the end" src/g_pass_order.c 'g_b_op(b, G_ICMP, G_ICMP_EQ, 0, a, 2, &bit' 'g_b_op(b, G_ICMP, G_ICMP_NE, 0, a, 2, &bit' test-core-units
 exact_mutant "order: what is made for a remainder not followed" src/g_pass_order.c 'known(x, c, end, 0) && lowest(x, end) > 0 ?' 'false ?' test-core-units
+exact_mutant "order: what is made for a remainder known one way round only" src/g_pass_order.c 'if (q0 != c && q1 != c) return G_OK;' 'if (q0 != c) return G_OK;' test-core-units
+exact_mutant "order: a select that asks for another value than it gives" src/g_pass_order.c 'if (q0 != c && q1 != c) return G_OK;' '' test-core-units
 exact_mutant "order: what is made for a remainder below a 0" src/g_pass_order.c "known(x, c, end, 0) && lowest(x, end) > 0 ?" "known(x, c, end, 0) ?" test-core-units
 exact_mutant "validator: a remainder left out and not shown" tests/gir_tv.py 'if id(nd) in self.gone:  # x rem.u n' 'if False:  # x rem.u n' test-core-proofs
 exact_mutant "validator: a remainder at most taken for below" tests/gir_tv.py 'z3.ULT(x, n) if self.gone[id(nd)] == "below"' 'z3.ULE(x, n) if self.gone[id(nd)] == "below"' test-core-proofs

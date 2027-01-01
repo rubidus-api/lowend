@@ -146,6 +146,19 @@ cmp -s "$tmp/isel.s" tests/golden/isel.s || { printf 'cli_test: FAIL instruction
 "$tool" asm -O1 --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass ask --no-pass fill --no-pass count --no-pass strength --no-pass literal --no-pass seek --no-pass words --no-pass lanes --no-pass walk --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass divc --no-pass inline tests/golden/layout.gir >"$tmp/layout.s" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/layout.s" tests/golden/layout.s || { printf 'cli_test: FAIL block layout differs from tests/golden/layout.s\n'; diff -u tests/golden/layout.s "$tmp/layout.s" | head -n 30; fail=1; }
+# a loop of one block over rows of 16 bytes begins on a 32-byte boundary on x86-64; one over single numbers does not
+for w in "v2xi64 16" "i64 8"; do
+    ty=${w% *}
+    printf 'gir 1 ptrbits=64\nfunc @f(%%p: ptr, %%n: i64, $s) -> (st) export {\n%%z: i64 = const 0\n%%k: i64 = const %s\n%%u: %s, $0 = load %%p, $s align=1\n%%t: %s = add %%u, %%u\n$3 = store %%p, %%t, $0 align=1\n$r = loop (%%i: i64 = %%z, $l = $3) {\n%%a: ptr = ptradd %%p, %%i\n%%v: %s, $1 = load %%a, $l align=1\n%%w: %s = add %%v, %%v\n$2 = store %%a, %%w, $1 align=1\n%%j: i64 = add %%i, %%k\n%%c: i1 = icmp.uge %%j, %%n\nif %%c {\nexit 1, $2\n} else {\nyield\n}\nnext %%j, $2\n}\nreturn $r\n}\n' "${w#* }" "$ty" "$ty" "$ty" "$ty" >"$tmp/rows.gir"
+    for c in "x86-64 1" "x86-64-windows 1" "aarch64 0" "x86-64 0 --no-pass layout"; do
+        set -- $c; to=$1 want=$2; shift 2
+        [ "$ty" = i64 ] && want=0
+        n=$((n + 1))
+        "$tool" asm --target "$to" "$@" "$tmp/rows.gir" >"$tmp/rows.s" 2>"$tmp/err" || { printf 'cli_test: FAIL rows of %s for %s\n' "$ty" "$to"; cat "$tmp/err"; fail=1; }
+        got=$(grep -A1 'p2align 5, 0x90' "$tmp/rows.s" | grep -c '^\.L.*:$')
+        [ "$got" = "$want" ] || { printf 'cli_test: FAIL %s loops over %s aligned for %s %s, want %s\n' "$got" "$ty" "$to" "$*" "$want"; fail=1; }
+    done
+done
 "$tool" opt --no-pass merge --no-pass aegraph --no-pass mem --no-pass loads --no-pass skip --no-pass short --no-pass ask --no-pass fill --no-pass count --no-pass strength --no-pass literal --no-pass seek --no-pass words --no-pass lanes --no-pass walk --no-pass late --no-pass checks --no-pass order --no-pass sets --no-pass apart --no-pass facts tests/golden/inline.gir >"$tmp/inline.gir" 2>"$tmp/err"
 n=$((n + 1))
 cmp -s "$tmp/inline.gir" tests/golden/inline.out.gir || { printf 'cli_test: FAIL inlining differs from tests/golden/inline.out.gir\n'; diff -u tests/golden/inline.out.gir "$tmp/inline.gir" | head -n 30; fail=1; }

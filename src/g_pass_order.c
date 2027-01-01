@@ -419,11 +419,12 @@ static g_err made(od *x, uint32_t n) {
         e = at_most(x, r, a, 0);
         return e == G_OK ? at_most(x, r, b, -1) : e;
     }
-    case G_SELECT: { /* what is written for such a remainder: a == b ? 0 : c, c the same as a */
+    case G_SELECT: { /* what is written for such a remainder: c == end ? 0 : c, the comparison either way round */
         const g_nodeinfo *q = made_by(x, a);
-        const uint32_t c = g_mod_arg(x->m, ni, 2);
-        if (!q || q->op != G_ICMP || q->sub != G_ICMP_EQ || !number(x, b, &k) || k != 0 || g_mod_arg(x->m, q, 0) != c) return G_OK;
-        const uint32_t end = g_mod_arg(x->m, q, 1);
+        if (!q || q->op != G_ICMP || q->sub != G_ICMP_EQ || !number(x, b, &k) || k != 0) return G_OK;
+        const uint32_t c = g_mod_arg(x->m, ni, 2), q0 = g_mod_arg(x->m, q, 0), q1 = g_mod_arg(x->m, q, 1);
+        if (q0 != c && q1 != c) return G_OK;
+        const uint32_t end = q0 == c ? q1 : q0;
         e = at_most(x, r, c, 0);
         return e == G_OK && known(x, c, end, 0) && lowest(x, end) > 0 ? at_most(x, r, end, -1) : e;
     }

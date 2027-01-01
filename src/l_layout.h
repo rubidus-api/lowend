@@ -8,6 +8,8 @@
  *     branch and not two;
  *   - turns a conditional branch round when the block it goes to is the next one, so that the
  *     jump after it is the one that is not needed.
+ * It also names the blocks that are loops of their own over rows of 16 bytes: a few instructions that take up to
+ * twice as long where a line of the instruction cache ends among them, so they begin on a boundary.
  * How often a block runs is a guess from the loops around it; it decides speed, never meaning.
  * The function still says every branch (the writer drops a jump to the next block), so it means
  * the same in any order. A block jumped past stays in it, reached by nothing and not in order:
@@ -21,6 +23,7 @@
 typedef struct {
     uint32_t *order; /* the blocks to write, the entry first, the cold ones last */
     uint32_t n;      /* how many: those the entry reaches */
+    bool *rows;      /* by block: it goes back to itself and reads or writes 16 bytes at a time */
 } l_layout;
 
 /* Lays out f, a framed function of m, changing its branches in place. The arrays live in arena

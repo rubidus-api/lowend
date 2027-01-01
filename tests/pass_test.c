@@ -978,6 +978,13 @@ static void test_loads(void) {
         {"two results carried past a third", "%r: ptr = ptradd %p, %c8\n%a: i64, $1 = if %odd {\n%v: i64, $7 = load %p, $s align=1\n%u: i64, $8 = load %r, $7 align=1\nyield %v, $8\n} else {\n$9 = store %p, %x, $s align=1\n$10 = store %r, %one, $9 align=1\nyield %x, $10\n}\n%e: i64, $3 = load %r, $1 align=1\n%f: i64, $2 = load %p, $3 align=1\n%b: i64 = sub %e, %f\n", 2},
         {"out of a loop", "%a: i64, $1 = loop (%i: i64 = %zero, $l = $s) {\n%v: i64, $7 = load %p, $l align=1\n%d: i1 = icmp.uge %i, %c7\nif %d {\nexit 1, %i, $7\n} else {\nyield\n}\n%j: i64 = add %i, %one\n$8 = store %q, %j, $7 align=1\nnext %j, $8\n}\n%b: i64, $2 = load %p, $1 align=1\n", 1},
         {"out of a switch", "$1 = switch %bit {\ncase 0 {\n%v: i64, $7 = load %p, $s align=1\nyield $7\n}\ndefault {\n$8 = store %p, %one, $s align=1\nyield $8\n}\n}\n%a: i64 = const 1\n%b: i64, $2 = load %p, $1 align=1\n", 1},
+        {"an arm that writes and leaves", "%a: i64, $1 = load %p, $s align=1\n%b: i64, $2 = block {\nif %odd {\n$7 = store %q, %x, $1 align=1\nexit 1, %one, $7\n} else {\nyield\n}\n%v: i64, $8 = load %p, $1 align=1\nyield %v, $8\n}\n", 1},
+        {"behind what such an arm left", "%a: i64, $1 = load %p, $s align=1\n$3 = block {\nif %odd {\n$7 = store %q, %x, $1 align=1\nexit 1, $7\n} else {\nyield\n}\nyield $1\n}\n%b: i64, $2 = load %p, $3 align=1\n", 2},
+        {"an arm that writes and leaves now and then", "%a: i64, $1 = load %p, $s align=1\n%b: i64, $2 = block {\n$5 = if %odd {\n$7 = store %q, %x, $1 align=1\n%y: i1 = icmp.eq %a, %x\nif %y {\nexit 2, %one, $7\n} else {\nyield\n}\nyield $7\n} else {\nyield $1\n}\n%v: i64, $8 = load %p, $5 align=1\nyield %v, $8\n}\n", 2},
+        {"two arms deep, the inner one leaves", "%a: i64, $1 = load %p, $s align=1\n%b: i64, $2 = block {\nif %odd {\n%y: i1 = icmp.eq %a, %x\nif %y {\nyield\n} else {\n$7 = store %q, %x, $1 align=1\nexit 2, %one, $7\n}\nyield\n} else {\nyield\n}\n%v: i64, $8 = load %p, $1 align=1\nyield %v, $8\n}\n", 1},
+        {"an arm left for right behind it from a deeper one", "%a: i64, $1 = load %p, $s align=1\n%b: i64, $2 = block {\n$5 = if %odd {\n$7 = store %q, %x, $1 align=1\n%y: i1 = icmp.eq %a, %x\nif %y {\nexit 2, %one, $7\n} else {\nexit 1, $7\n}\ntrap $7 code=1\n} else {\nyield $1\n}\n%v: i64, $8 = load %p, $5 align=1\nyield %v, $8\n}\n", 2},
+        {"a loop left with a write", "%f: i64, $1 = load %p, $s align=1\n%g: i64, $4 = loop (%i: i64 = %zero, $l = $1) {\n%d: i1 = icmp.uge %i, %c7\nif %d {\n$8 = store %q, %i, $l align=1\nexit 1, %i, $8\n} else {\nyield\n}\n%j: i64 = add %i, %one\nnext %j, $l\n}\n%b: i64, $2 = load %p, $4 align=1\n%a: i64 = add %f, %g\n", 2},
+        {"a loop that writes, left for further out", "%f: i64, $1 = load %p, $s align=1\n%a: i64, $2 = block {\nloop (%i: i64 = %zero, %t: i64 = %f, $l = $1) {\n%v: i64, $7 = load %p, $l align=1\n%w: i64 = add %t, %v\n%d: i1 = icmp.uge %i, %c7\nif %d {\nexit 2, %w, $7\n} else {\nyield\n}\n%j: i64 = add %i, %one\n$8 = store %q, %w, $7 align=1\nnext %j, %w, $8\n}\ntrap $1 code=1\n}\n%b: i64 = const 1\n", 2},
         {"a place of the loop's own", "%a: i64, $1 = loop (%i: ptr = %p, %n: i64 = %zero, $l = $s) {\n%v: i64, $7 = load %i, $l align=1\n%d: i1 = icmp.uge %n, %one\nif %d {\nexit 1, %v, $7\n} else {\nyield\n}\n%m: i64 = add %n, %one\n%j: ptr = ptradd %i, %m\nnext %j, %m, $7\n}\n%b: i64, $2 = load %p, $1 align=1\n", 2},
     };
     for (size_t k = 0; k < sizeof t / sizeof t[0]; k++) {
@@ -1017,6 +1024,16 @@ static void test_loads(void) {
                 CHECK(want != ~0ull && got == want);
             }
         g_mod_free(&orig);
+        g_mod_free(&m);
+    }
+    { /* a loop without an arm, which only a trap ends: its next round reads what this one wrote */
+        static const char text[] =
+            "gir 1 ptrbits=64\ntrap 1 \"end\" exit=9\nfunc @f(%p: ptr, %x: i64, $s) -> (st) {\n%one: i64 = const 1\n%a: i64, $1 = load %p, $s align=8\n"
+            "loop (%t: i64 = %a, $l = $1) {\n%v: i64, $2 = load %p, $l align=8\n%c: i1 = icmp.uge %v, %x\n$3 = trapif %c, $2 code=1\n"
+            "%w: i64 = add %v, %one\n$4 = store %p, %w, $3 align=8\nnext %w, $4\n}\ntrap $1 code=1\n}\n";
+        g_mod m;
+        bool changed = true;
+        CHECK(load_text(&m, text) && g_pass_loads(&m, &changed) == G_OK && !changed && op_in(&m, "f", G_LOAD) == 2);
         g_mod_free(&m);
     }
     { /* more places than are remembered: the oldest is forgotten, the answer stays */
@@ -1366,6 +1383,8 @@ static void test_ring_apart(void) {
         {"a place in a ring", RING("%one"), true, 1, 1, 0},
         {"a place in a ring, two on", RING("%two"), true, 2, 0, 0},
         {"what the select gives is below y", "%n: i1 = icmp.eq %y, %zero\n$1 = trapif %n, $s code=1\n%c: i1 = icmp.ugt %x, %y\n$2 = trapif %c, $1 code=2\n%q: i1 = icmp.eq %x, %y\n%r: i64 = select %q, %zero, %x\n%w: i1 = icmp.uge %r, %y\n$9 = trapif %w, $2 code=3\n", true, 0, 1, 1},
+        {"what the select gives is below y, asked as y == x", "%n: i1 = icmp.eq %y, %zero\n$1 = trapif %n, $s code=1\n%c: i1 = icmp.ugt %x, %y\n$2 = trapif %c, $1 code=2\n%q: i1 = icmp.eq %y, %x\n%r: i64 = select %q, %zero, %x\n%w: i1 = icmp.uge %r, %y\n$9 = trapif %w, $2 code=3\n", true, 0, 1, 1},
+        {"the select asks for another value than it gives", "%n: i1 = icmp.eq %y, %zero\n$1 = trapif %n, $s code=1\n%c: i1 = icmp.ugt %x, %y\n$2 = trapif %c, $1 code=2\n%q: i1 = icmp.eq %y, %five\n%r: i64 = select %q, %zero, %x\n%w: i1 = icmp.uge %r, %y\n$9 = trapif %w, $2 code=3\n", true, 0, 1, 0},
         {"what it gives may be y, a 0", "%c: i1 = icmp.ugt %x, %y\n$2 = trapif %c, $s code=2\n%q: i1 = icmp.eq %x, %y\n%r: i64 = select %q, %zero, %x\n%w: i1 = icmp.uge %r, %y\n$9 = trapif %w, $2 code=3\n", true, 0, 1, 0},
         {"two things", "%c: i1 = icmp.ugt %x, %y\n%d: i1 = icmp.eq %x, %five\n%o: i1 = or %c, %d\n$9 = trapif %o, $s code=1\n%r: i64 = add %x, %one\n", false, 2, 0, 0},
         {"four things", "%c: i1 = icmp.ugt %x, %y\n%d: i1 = icmp.eq %x, %five\n%f: i1 = icmp.eq %y, %two\n%o: i1 = or %c, %d\n%p: i1 = or %e, %f\n%q: i1 = or %o, %p\n$9 = trapif %q, $s code=1\n%r: i64 = add %x, %one\n", false, 4, 0, 0},

@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) — **lowend v0.4.0** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.4.0/lowend-v0.4.0.zip) · [PDF(구조, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.4.0/lowend-architecture-v0.4.0-ko.pdf) · [PDF(수학, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.4.0/lowend-math-v0.4.0-ko.pdf)
+**한국어** | [English](README.md) — **lowend v0.4.1** — [Pages](https://rubidus-api.github.io/lowend/) — [ZIP](https://github.com/rubidus-api/lowend/releases/download/v0.4.1/lowend-v0.4.1.zip) · [PDF(구조, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.4.1/lowend-architecture-v0.4.1-ko.pdf) · [PDF(수학, ko)](https://github.com/rubidus-api/lowend/releases/download/v0.4.1/lowend-math-v0.4.1-ko.pdf)
 
 # lowend
 
@@ -19,7 +19,7 @@ func @add(%a: i64, %b: i64) -> (i64) export {
 }
 ```
 
-> **상태:** 0.4.0입니다. x86-64 리눅스에서 잘 돌고 시험도 많이 거쳤습니다. aarch64 코드는
+> **상태:** 0.4.1입니다. x86-64 리눅스에서 잘 돌고 시험도 많이 거쳤습니다. aarch64 코드는
 > 아직 qemu에서만 돌려 보았습니다. C API와 글 형식은 앞으로 바뀔 수 있습니다.
 
 ## lowend의 특징

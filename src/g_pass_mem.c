@@ -1593,11 +1593,26 @@ static void ld_forget(const ld *x, const g_nodeinfo *ni, uint32_t from) {
     }
 }
 
-static void ld_forget_rgn(const ld *x, uint32_t rg, uint32_t from) {
+/* Whether control can come from region rg to a place inside or right behind the node `depth` up from rg's own, or to
+ * the next round of a loop. */
+static bool ld_stays(const ld *x, uint32_t rg, uint32_t depth) {
+    for (uint32_t n = g_mod_rgn(x->m, (g_region){rg})->first; n != G_NONE; n = g_mod_node(x->m, (g_node){n})->next) {
+        const g_nodeinfo *ni = g_mod_node(x->m, (g_node){n});
+        if (ni->op == G_NEXT || (ni->op == G_EXIT && ni->aux <= depth)) return true;
+        for (uint32_t k = 0; k < ni->nsub; k++)
+            if (ld_stays(x, ni->sub_rgn + k, depth + 1)) return true;
+    }
+    return false;
+}
+
+/* What region rg may have changed is forgotten behind the node `depth` up from its own, and in the rounds of a loop: an
+ * arm that leaves for further out has changed nothing there. */
+static void ld_forget_rgn(const ld *x, uint32_t rg, uint32_t from, uint32_t depth) {
+    if (!ld_stays(x, rg, depth)) return;
     for (uint32_t n = g_mod_rgn(x->m, (g_region){rg})->first; n != G_NONE; n = g_mod_node(x->m, (g_node){n})->next) {
         const g_nodeinfo *ni = g_mod_node(x->m, (g_node){n});
         ld_forget(x, ni, from);
-        for (uint32_t k = 0; k < ni->nsub; k++) ld_forget_rgn(x, ni->sub_rgn + k, from);
+        for (uint32_t k = 0; k < ni->nsub; k++) ld_forget_rgn(x, ni->sub_rgn + k, from, depth + 1);
     }
 }
 
@@ -1705,7 +1720,7 @@ static g_err ld_rgn(ld *x, uint32_t rg, uint32_t from) {
         if (op == G_EXIT) return ld_exit(x, n, ni, from);
         if (ni->nsub > 0) {
             /* A loop's body starts from what no round of it changes; an arm from all of it. */
-            if (op == G_LOOP) ld_forget_rgn(x, ni->sub_rgn, from);
+            if (op == G_LOOP) ld_forget_rgn(x, ni->sub_rgn, from, 0);
             const ld_open here = {.node = n, .start = x->now, .from = from, .top = x->known.len};
             if ((e = g_vec_push(&x->open, &x->a, &here, nullptr)) != G_OK) return e;
             for (uint32_t s = 0; s < ni->nsub; s++) {
@@ -1720,7 +1735,7 @@ static g_err ld_rgn(ld *x, uint32_t rg, uint32_t from) {
                 x->known.len = top;
             }
             if (op != G_LOOP)
-                for (uint32_t s = 0; s < ni->nsub; s++) ld_forget_rgn(x, ni->sub_rgn + s, from);
+                for (uint32_t s = 0; s < ni->nsub; s++) ld_forget_rgn(x, ni->sub_rgn + s, from, 0);
             const ld_open done = *(const ld_open *)g_vec_at(&x->open, --x->open.len);
             x->now++;
             if ((e = ld_after(x, &done, from)) != G_OK) return e;

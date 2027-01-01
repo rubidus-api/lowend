@@ -250,6 +250,22 @@ static void turn(lay *x, const l_layout *out) {
     }
 }
 
+/* Loops of one block that touch memory 16 bytes at a time. */
+static void rows(lay *x, l_layout *out) {
+    const m_func *f = x->f;
+    out->rows = alloc(x, x->nb, sizeof *out->rows);
+    for (uint32_t b = 0; x->err == G_OK && b < x->nb; b++) {
+        bool again = false, wide = false;
+        for (uint32_t i = m_func_block(f, b)->first; i != M_NONE; i = m_func_inst(f, i)->next) {
+            const m_inst *in = m_func_inst(f, i);
+            const m_opnd *to = target(x->t, f, in);
+            again |= to && to->reg == b;
+            for (uint32_t k = 0; in->width == 16 && k < in->nops; k++) wide |= m_func_opnd(f, in->ops + k)->kind == M_OK_MEM;
+        }
+        out->rows[b] = again && wide;
+    }
+}
+
 g_err l_layout_func(const m_mod *m, m_func *f, g_arena *a, l_layout *out) {
     if (m == nullptr || f == nullptr || a == nullptr || out == nullptr) return G_ERR_INVALID_ARG;
     memset(out, 0, sizeof *out);
@@ -259,5 +275,6 @@ g_err l_layout_func(const m_mod *m, m_func *f, g_arena *a, l_layout *out) {
     if (x.err == G_OK) loops(&x);
     if (x.err == G_OK) place(&x, out);
     if (x.err == G_OK) turn(&x, out);
+    if (x.err == G_OK) rows(&x, out);
     return x.err;
 }
