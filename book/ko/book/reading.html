@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>40 더 읽을 것 — lowend의 수학</title><link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml"><style>@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-italic.woff2") format("woff2");
+  font-weight:400; font-style:italic; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+</style><link rel="stylesheet" href="/kit/v1/doc.css" onerror="this.onerror=null;this.href='../../assets/kit/v1/doc.css'"><style>math[display="block"] { margin: 1.1em 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+@font-face { font-family: "Doc Math"; src: url("../../fonts/math.woff2") format("woff2"); font-display: swap; }
+math { font-family: "Doc Math", "New Computer Modern Math", "STIX Two Math", "Cambria Math", math, serif; font-size: 1.06em; }
+math mtext { font-family: "Doc Serif", "Noto Serif CJK KR", serif; }
+figure.fig img { background: #fff; width: 100%; max-width: 34rem; display: block; margin: 0 auto; border-radius: 6px; padding: .6em; }
+@media (max-width: 600px) { :is(p, .dev-body):has(> math) { overflow-x: auto; overflow-y: hidden; } }
+mtable.right-align mtd,
+mtable mtd.right-align,
+mtable.left-align mtd.right-align,
+mtable.aligned mtd:nth-child(odd) {
+  justify-items: end;
+  text-align: right;
+}
+mtable.cases mtd,
+mtable.left-align mtd,
+mtable mtd.left-align,
+mtable.aligned mtd:nth-child(even),
+math:is(:not([display])) > mtable.multiline-equation mtd {
+  justify-items: start;
+  text-align: left;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.left-flush {
+  padding-left: 0;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.right-flush {
+  padding-right: 0;
+}
+mtable {
+  math-style: inherit;
+}
+mtd {
+  math-depth: auto-add;
+  math-style: compact;
+  math-shift: compact;
+}
+mtable.multiline-equation mtd {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+  padding: 0;
+}
+math > mtable.multiline-equation mtr:not(:last-child) mtd {
+  padding-bottom: 0.5em;
+}
+mfrac {
+  padding-inline: 0;
+  margin-inline: 0.1em;
+}
+mover[accent="true" i] > :first-child {
+  font-feature-settings: "dtls";
+}
+mover.dotted[accent="true" i] > :first-child {
+  font-feature-settings: "dtls" 0;
+}
+munder > :nth-child(2),
+munderover > :nth-child(2) {
+  math-shift: compact
+}
+munder[accentunder="true" i] > :not(:first-child),
+mover[accent="true" i] > :not(:first-child) {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+}
+</style>
+<script>(function(){try{var L=localStorage,o='lowend-read';if(o&&o!=='doc-read'&&L.getItem(o)!==null&&L.getItem('doc-read')===null){var v=JSON.parse(L.getItem(o)||'{}');delete v.width;L.setItem('doc-read',JSON.stringify(v));L.removeItem(o);}var s=JSON.parse(L.getItem('doc-read')||'{}');var r=document.documentElement;if(s.theme&&s.theme!=='auto')r.setAttribute('data-theme',s.theme);if(s.fg)r.style.setProperty('--fg',s.fg);if(s.bg)r.style.setProperty('--bg',s.bg);if(s.link)r.style.setProperty('--link',s.link);if(s.width==='fit')r.setAttribute('data-measure','fit');if(s.layout==='desktop'||s.layout==='mobile')r.setAttribute('data-layout',s.layout);if(s.layout==='desktop'){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=1100');}}catch(e){}})();</script></head>
+<body>
+<a class="skip" href="#content">본문으로 건너뛰기</a>
+<div class="bar"><button class="menu-btn" id="set-open" type="button" aria-expanded="false" aria-controls="here-panel" aria-label="메뉴" title="메뉴">☰</button><a class="home-btn" href="https://rubidus-api.github.io/" aria-label="전체 사이트" title="전체 사이트"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-6h5v6"/></svg></a><a class="back" href="index.html" aria-label="뒤로" title="뒤로">←</a><span class="place"><strong><a href="index.html">lowend의 수학</a></strong><span class="cur"> › 40장</span></span><span class="bar-nav"><a class="nb prev" href="sources.html">‹ <span class="lbl">이전</span></a><a class="nb toc" href="index.html"><span class="lbl">목차</span></a><a class="nb next" href="terms.html"><span class="lbl">다음</span> ›</a></span></div><div id="here-panel" class="here-panel" hidden><div class="here-head"><strong>이 장의 차례</strong></div><div class="here-body"><a class="lv3" href="#reading-numbers"><span class="tf-no">40.1</span>기계의 수 (5~13장)</a><a class="lv3" href="#reading-graphs"><span class="tf-no">40.2</span>그래프와 중간 표현 (14~18장)</a><a class="lv3" href="#reading-fixpoints"><span class="tf-no">40.3</span>고정점과 분석 (19~23장)</a><a class="lv3" href="#reading-equality"><span class="tf-no">40.4</span>같음과 고쳐 쓰기 (24~27장)</a><a class="lv3" href="#reading-registers"><span class="tf-no">40.5</span>레지스터와 규약 (28~31장)</a><a class="lv3" href="#reading-proofs"><span class="tf-no">40.6</span>증명과 검증 (32~34장)</a><a class="lv3" href="#reading-measure"><span class="tf-no">40.7</span>재기 (35장)</a><a class="lv3" href="#reading-limits"><span class="tf-no">40.8</span>넘을 수 없는 벽 (1장)</a></div></div>
+<main id="content"><div class="wrap">
+<h2>40 더 읽을 것<span style="white-space: pre-wrap">&#x20;</span></h2><p>이 책의 생각은 거의 모두 다른 이들이 먼저 했다. 장마다 원래의 글이나 잘 쓴 책을 적는다. 앞에 놓인 것이 먼저 읽기 쉽다.</p><h3 id="reading-numbers">40.1 기계의 수 (5~13장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-numbers" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>H. S. Warren, <em>Hacker’s Delight</em>, 2판, 2012. 비트의 셈을 모은 책이다.</li><li>D. Goldberg, “What Every Computer Scientist Should Know About Floating-Point Arithmetic”, <em>ACM Computing Surveys</em> 23(1), 1991.</li><li>D. E. Knuth, <em>The Art of Computer Programming</em> 2권, 3판, 1997. 10장의 긴 나눗셈은 여기의 알고리즘 D다.</li><li>N. Möller, T. Granlund, “Improved Division by Invariant Integers”, <em>IEEE Transactions on Computers</em> 60(2), 2011.</li></ul><h3 id="reading-graphs">40.2 그래프와 중간 표현 (14~18장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-graphs" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>K. D. Cooper, T. J. Harvey, K. Kennedy, “A Simple, Fast Dominance Algorithm”, 2001. 16장의 방법이다.</li><li>R. Cytron 외, “Efficiently Computing Static Single Assignment Form and the Control Dependence Graph”, <em>ACM TOPLAS</em> 13(4), 1991.</li><li>N. Reissmann 외, “RVSDG: An Intermediate Representation for Optimizing Compilers”, <em>ACM TECS</em> 19(6), 2020.</li></ul><h3 id="reading-fixpoints">40.3 고정점과 분석 (19~23장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-fixpoints" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>B. A. Davey, H. A. Priestley, <em>Introduction to Lattices and Order</em>, 2판, 2002.</li><li>G. A. Kildall, “A Unified Approach to Global Program Optimization”, <em>POPL</em>, 1973.</li><li>P. Cousot, R. Cousot, “Abstract Interpretation”, <em>POPL</em>, 1977.</li></ul><h3 id="reading-equality">40.4 같음과 고쳐 쓰기 (24~27장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-equality" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>F. Baader, T. Nipkow, <em>Term Rewriting and All That</em>, 1998.</li><li>R. E. Tarjan, “Efficiency of a Good But Not Linear Set Union Algorithm”, <em>Journal of the ACM</em> 22(2), 1975.</li><li>G. Nelson, D. C. Oppen, “Fast Decision Procedures Based on Congruence Closure”, <em>Journal of the ACM</em> 27(2), 1980.</li><li>M. Willsey 외, “egg: Fast and Extensible Equality Saturation”, <em>POPL</em>, 2021.</li></ul><h3 id="reading-registers">40.5 레지스터와 규약 (28~31장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-registers" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>M. Poletto, V. Sarkar, “Linear Scan Register Allocation”, <em>ACM TOPLAS</em> 21(5), 1999.</li><li>G. J. Chaitin 외, “Register Allocation via Coloring”, <em>Computer Languages</em> 6, 1981.</li><li>S. Hack, D. Grund, G. Goos, “Register Allocation for Programs in SSA-Form”, <em>CC</em>, 2006.</li><li><em>System V Application Binary Interface, AMD64 Architecture Processor Supplement</em>. 31장의 분류 규칙이 있는 글이다.</li></ul><h3 id="reading-proofs">40.6 증명과 검증 (32~34장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-proofs" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>D. Kroening, O. Strichman, <em>Decision Procedures</em>, 2판, 2016.</li><li>L. de Moura, N. Bjørner, “Z3: An Efficient SMT Solver”, <em>TACAS</em>, 2008.</li><li>A. Pnueli, M. Siegel, E. Singerman, “Translation Validation”, <em>TACAS</em>, 1998.</li><li>N. P. Lopes 외, “Alive2: Bounded Translation Validation for LLVM”, <em>PLDI</em>, 2021.</li></ul><h3 id="reading-measure">40.7 재기 (35장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-measure" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>P. J. Fleming, J. J. Wallace, “How Not to Lie with Statistics: The Correct Way to Summarize Benchmark Results”, <em>Communications of the ACM</em> 29(3), 1986.</li><li>T. Mytkowicz 외, “Producing Wrong Data Without Doing Anything Obviously Wrong!”, <em>ASPLOS</em>, 2009. 코드의 위치가 재는 일을 얼마나 흔드는지 보인 글이다.</li></ul><h3 id="reading-limits">40.8 넘을 수 없는 벽 (1장)<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reading-limits" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li>A. M. Turing, “On Computable Numbers, with an Application to the Entscheidungsproblem”, 1936.</li><li>H. G. Rice, “Classes of Recursively Enumerable Sets and Their Decision Problems”, 1953.</li></ul>
+<div class="nav"><a href="sources.html">← 이전</a><span class="sp"></span><a href="index.html">목차로</a><span class="sp"></span><a href="terms.html">다음 →</a></div>
+</div></main>
+<script type="application/json" id="doc-data">{"lang": "ko", "other": "../..//book/", "ver": "v0.1.0", "toc_full": "toc.html", "pdf": "../../../lowend-math-ko.pdf", "repo": "https://github.com/rubidus-api/lowend", "home": "https://rubidus-api.github.io/", "repos": "https://github.com/rubidus-api", "t_repo": "lowend의 GitHub 저장소", "t_home": "rubidus-api.github.io - 공개된 모든 프로젝트", "t_repos": "github.com/rubidus-api - 모든 저장소", "links": [], "colors": true, "search_none": "찾은 것이 없다"}</script><script src="/kit/v1/doc.js" onerror="var s=document.createElement('script');s.src='../../assets/kit/v1/doc.js';document.body.appendChild(s)"></script></body></html>

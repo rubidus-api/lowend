@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>41 찾아보기 — lowend의 수학</title><link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml"><style>@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-italic.woff2") format("woff2");
+  font-weight:400; font-style:italic; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+</style><link rel="stylesheet" href="/kit/v1/doc.css" onerror="this.onerror=null;this.href='../../assets/kit/v1/doc.css'"><style>math[display="block"] { margin: 1.1em 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+@font-face { font-family: "Doc Math"; src: url("../../fonts/math.woff2") format("woff2"); font-display: swap; }
+math { font-family: "Doc Math", "New Computer Modern Math", "STIX Two Math", "Cambria Math", math, serif; font-size: 1.06em; }
+math mtext { font-family: "Doc Serif", "Noto Serif CJK KR", serif; }
+figure.fig img { background: #fff; width: 100%; max-width: 34rem; display: block; margin: 0 auto; border-radius: 6px; padding: .6em; }
+@media (max-width: 600px) { :is(p, .dev-body):has(> math) { overflow-x: auto; overflow-y: hidden; } }
+mtable.right-align mtd,
+mtable mtd.right-align,
+mtable.left-align mtd.right-align,
+mtable.aligned mtd:nth-child(odd) {
+  justify-items: end;
+  text-align: right;
+}
+mtable.cases mtd,
+mtable.left-align mtd,
+mtable mtd.left-align,
+mtable.aligned mtd:nth-child(even),
+math:is(:not([display])) > mtable.multiline-equation mtd {
+  justify-items: start;
+  text-align: left;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.left-flush {
+  padding-left: 0;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.right-flush {
+  padding-right: 0;
+}
+mtable {
+  math-style: inherit;
+}
+mtd {
+  math-depth: auto-add;
+  math-style: compact;
+  math-shift: compact;
+}
+mtable.multiline-equation mtd {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+  padding: 0;
+}
+math > mtable.multiline-equation mtr:not(:last-child) mtd {
+  padding-bottom: 0.5em;
+}
+mfrac {
+  padding-inline: 0;
+  margin-inline: 0.1em;
+}
+mover[accent="true" i] > :first-child {
+  font-feature-settings: "dtls";
+}
+mover.dotted[accent="true" i] > :first-child {
+  font-feature-settings: "dtls" 0;
+}
+munder > :nth-child(2),
+munderover > :nth-child(2) {
+  math-shift: compact
+}
+munder[accentunder="true" i] > :not(:first-child),
+mover[accent="true" i] > :not(:first-child) {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+}
+</style>
+<script>(function(){try{var L=localStorage,o='lowend-read';if(o&&o!=='doc-read'&&L.getItem(o)!==null&&L.getItem('doc-read')===null){var v=JSON.parse(L.getItem(o)||'{}');delete v.width;L.setItem('doc-read',JSON.stringify(v));L.removeItem(o);}var s=JSON.parse(L.getItem('doc-read')||'{}');var r=document.documentElement;if(s.theme&&s.theme!=='auto')r.setAttribute('data-theme',s.theme);if(s.fg)r.style.setProperty('--fg',s.fg);if(s.bg)r.style.setProperty('--bg',s.bg);if(s.link)r.style.setProperty('--link',s.link);if(s.width==='fit')r.setAttribute('data-measure','fit');if(s.layout==='desktop'||s.layout==='mobile')r.setAttribute('data-layout',s.layout);if(s.layout==='desktop'){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=1100');}}catch(e){}})();</script></head>
+<body>
+<a class="skip" href="#content">본문으로 건너뛰기</a>
+<div class="bar"><button class="menu-btn" id="set-open" type="button" aria-expanded="false" aria-controls="here-panel" aria-label="메뉴" title="메뉴">☰</button><a class="home-btn" href="https://rubidus-api.github.io/" aria-label="전체 사이트" title="전체 사이트"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-6h5v6"/></svg></a><a class="back" href="index.html" aria-label="뒤로" title="뒤로">←</a><span class="place"><strong><a href="index.html">lowend의 수학</a></strong><span class="cur"> › 41장</span></span><span class="bar-nav"><a class="nb prev" href="reading.html">‹ <span class="lbl">이전</span></a><a class="nb toc" href="index.html"><span class="lbl">목차</span></a><span class="nb next off" aria-hidden="true"><span class="lbl">다음</span> ›</span></span></div><div id="here-panel" class="here-panel" hidden></div>
+<main id="content"><div class="wrap">
+<h2>41 찾아보기<span style="white-space: pre-wrap">&#x20;</span></h2><p>말의 뜻을 정하거나 처음 제대로 쓰는 곳을 가리킨다.</p><ul><li><a href="wide.html#ix-0-쪽으로-버리기">0 쪽으로 버리기</a></li><li><a href="digits.html#ix-16진수">16진수</a></li><li><a href="twos.html#ix-2의-보수">2의 보수</a></li><li><a href="compiler.html#ix-G-IR">G-IR</a></li><li><a href="floats.html#ix-NaN">NaN</a></li><li><a href="ssa.html#ix-RVSDG">RVSDG</a></li><li><a href="smt.html#ix-SMT">SMT</a></li><li><a href="ssa.html#ix-SSA(정적-단일-배정)">SSA(정적 단일 배정)</a></li><li><a href="egraph.html#ix-e-그래프">e-그래프</a></li><li><a href="bits.html#ix-가리개">가리개</a></li><li><a href="dominance.html#ix-가장-가까운-공통-조상(LCA)">가장 가까운 공통 조상(LCA)</a></li><li><a href="coloring.html#ix-간섭-그래프">간섭 그래프</a></li><li><a href="egraph.html#ix-값-번호-매기기">값 번호 매기기</a></li><li><a href="graphs.html#ix-강한-덩이">강한 덩이</a></li><li><a href="checks.html#ix-검사">검사</a></li><li><a href="lattice.html#ix-격자">격자</a></li><li><a href="fixpoint.html#ix-고정점">고정점</a></li><li><a href="sets.html#ix-관계">관계</a></li><li><a href="coloring.html#ix-구간(레지스터)">구간(레지스터)</a></li><li><a href="logic.html#ix-귀납법">귀납법</a></li><li><a href="logic.html#ix-귀류법">귀류법</a></li><li><a href="graphs.html#ix-그래프">그래프</a></li><li><a href="measure.html#ix-기하평균">기하평균</a></li><li><a href="graphs.html#ix-길">길</a></li><li><a href="machine.html#ix-깃발">깃발</a></li><li><a href="rounding.html#ix-끈끈한-비트">끈끈한 비트</a></li><li><a href="graphs.html#ix-나무">나무</a></li><li><a href="scan.html#ix-내리기">내리기</a></li><li><a href="overflow.html#ix-넘침">넘침</a></li><li><a href="overflow.html#ix-넘침-깃발">넘침 깃발</a></li><li><a href="lattice.html#ix-높이(격자)">높이(격자)</a></li><li><a href="rewriting.html#ix-뉴먼의-보조정리">뉴먼의 보조정리</a></li><li><a href="sets.html#ix-단사">단사</a></li><li><a href="lattice.html#ix-단조">단조</a></li><li><a href="digits.html#ix-대리-쌍">대리 쌍</a></li><li><a href="logic.html#ix-대우">대우</a></li><li><a href="parallel.html#ix-동시-옮기기">동시 옮기기</a></li><li><a href="sets.html#ix-동치-관계">동치 관계</a></li><li><a href="order.html#ix-되돌아가는-화살표">되돌아가는 화살표</a></li><li><a href="logic.html#ix-되풀이의-불변식">되풀이의 불변식</a></li><li><a href="wide.html#ix-두-배-폭-곱셈">두 배 폭 곱셈</a></li><li><a href="sets.html#ix-드모르간의-법칙">드모르간의 법칙</a></li><li><a href="digits.html#ix-등비수열의-합">등비수열의 합</a></li><li><a href="wide.html#ix-레인">레인</a></li><li><a href="machine.html#ix-레지스터">레지스터</a></li><li><a href="sat.html#ix-리터럴-·-절">리터럴 · 절</a></li><li><a href="sat.html#ix-만족-가능">만족 가능</a></li><li><a href="compiler.html#ix-멈춤-문제">멈춤 문제</a></li><li><a href="logic.html#ix-명제">명제</a></li><li><a href="validation.html#ix-물건,-메모리의">물건, 메모리의</a></li><li><a href="digits.html#ix-밑">밑</a></li><li><a href="digits.html#ix-바이트">바이트</a></li><li><a href="logic.html#ix-반례">반례</a></li><li><a href="rounding.html#ix-반올림">반올림</a></li><li><a href="validation.html#ix-번역-검증">번역 검증</a></li><li><a href="validation.html#ix-변이-시험">변이 시험</a></li><li><a href="memory.html#ix-별칭">별칭</a></li><li><a href="floats.html#ix-부동소수점-수">부동소수점 수</a></li><li><a href="abi.html#ix-부름-규약">부름 규약</a></li><li><a href="sets.html#ix-부분-순서">부분 순서</a></li><li><a href="twos.html#ix-부호-없는-값">부호 없는 값</a></li><li><a href="twos.html#ix-부호-있는-값">부호 있는 값</a></li><li><a href="graphs.html#ix-블록">블록</a></li><li><a href="sets.html#ix-비둘기집">비둘기집</a></li><li><a href="floats.html#ix-비정규수">비정규수</a></li><li><a href="digits.html#ix-비트">비트</a></li><li><a href="smt.html#ix-비트벡터">비트벡터</a></li><li><a href="overflow.html#ix-빌림">빌림</a></li><li><a href="checks.html#ix-사실(fact)">사실(fact)</a></li><li><a href="liveness.html#ix-살아-있음">살아 있음</a></li><li><a href="rounding.html#ix-상대-오차">상대 오차</a></li><li><a href="rewriting.html#ix-상수-접기">상수 접기</a></li><li><a href="tokens.html#ix-상태-토큰">상태 토큰</a></li><li><a href="tokens.html#ix-새-나가지-않는-자리">새 나가지 않는 자리</a></li><li><a href="hashing.html#ix-생일-문제">생일 문제</a></li><li><a href="memory.html#ix-서로-닿지-않는-갈래">서로 닿지 않는 갈래</a></li><li><a href="tokens.html#ix-선형">선형</a></li><li><a href="scan.html#ix-선형-스캔">선형 스캔</a></li><li><a href="modular.html#ix-세기-낮추기">세기 낮추기</a></li><li><a href="validation.html#ix-셋의-규칙">셋의 규칙</a></li><li><a href="parallel.html#ix-순열">순열</a></li><li><a href="graphs.html#ix-순환">순환</a></li><li><a href="floats.html#ix-숨은-비트">숨은 비트</a></li><li><a href="rounding.html#ix-스터벤즈의-정리">스터벤즈의 정리</a></li><li><a href="memory.html#ix-슬롯">슬롯</a></li><li><a href="abi.html#ix-시스템-호출">시스템 호출</a></li><li><a href="measure.html#ix-암달의-법칙">암달의 법칙</a></li><li><a href="coloring.html#ix-압력">압력</a></li><li><a href="machine.html#ix-어셈블리">어셈블리</a></li><li><a href="abi.html#ix-여덟바이트">여덟바이트</a></li><li><a href="modular.html#ix-역수(나머지의-산술)">역수(나머지의 산술)</a></li><li><a href="ssa.html#ix-영역">영역</a></li><li><a href="bits.html#ix-올려-맞추기">올려 맞추기</a></li><li><a href="overflow.html#ix-올림-깃발">올림 깃발</a></li><li><a href="sat.html#ix-외길-·-갈림">외길 · 갈림</a></li><li><a href="lattice.html#ix-위끝-·-아래끝">위끝 · 아래끝</a></li><li><a href="order.html#ix-위상-순서">위상 순서</a></li><li><a href="digits.html#ix-유니코드">유니코드</a></li><li><a href="sets.html#ix-전단사">전단사</a></li><li><a href="sets.html#ix-전사">전사</a></li><li><a href="floats.html#ix-정규수">정규수</a></li><li><a href="rewriting.html#ix-정규형">정규형</a></li><li><a href="machine.html#ix-주소">주소</a></li><li><a href="dominance.html#ix-지배">지배</a></li><li><a href="dominance.html#ix-지배-나무">지배 나무</a></li><li><a href="dominance.html#ix-직접-지배자">직접 지배자</a></li><li><a href="checks.html#ix-차이의-앎">차이의 앎</a></li><li><a href="hashing.html#ix-충돌">충돌</a></li><li><a href="floats.html#ix-치우침(지수)">치우침(지수)</a></li><li><a href="abi.html#ix-커널">커널</a></li><li><a href="compiler.html#ix-컴파일러">컴파일러</a></li><li><a href="measure.html#ix-코드의-위치">코드의 위치</a></li><li><a href="compiler.html#ix-트랩">트랩</a></li><li><a href="sets.html#ix-함수">함수</a></li><li><a href="egraph.html#ix-합동-닫힘">합동 닫힘</a></li><li><a href="modular.html#ix-합동(나머지)">합동(나머지)</a></li><li><a href="rewriting.html#ix-합류">합류</a></li><li><a href="unionfind.html#ix-합치기-찾기">합치기-찾기</a></li><li><a href="hashing.html#ix-해시-함수">해시 함수</a></li><li><a href="checks.html#ix-호">호</a></li><li><a href="order.html#ix-후위-순서">후위 순서</a></li><li><a href="measure.html#ix-흔들림">흔들림</a></li></ul>
+<div class="nav"><a href="reading.html">← 이전</a><span class="sp"></span><a href="index.html">목차로</a><span class="sp"></span><span></span></div>
+</div></main>
+<script type="application/json" id="doc-data">{"lang": "ko", "other": "../..//book/", "ver": "v0.1.0", "toc_full": "toc.html", "pdf": "../../../lowend-math-ko.pdf", "repo": "https://github.com/rubidus-api/lowend", "home": "https://rubidus-api.github.io/", "repos": "https://github.com/rubidus-api", "t_repo": "lowend의 GitHub 저장소", "t_home": "rubidus-api.github.io - 공개된 모든 프로젝트", "t_repos": "github.com/rubidus-api - 모든 저장소", "links": [], "colors": true, "search_none": "찾은 것이 없다"}</script><script src="/kit/v1/doc.js" onerror="var s=document.createElement('script');s.src='../../assets/kit/v1/doc.js';document.body.appendChild(s)"></script></body></html>

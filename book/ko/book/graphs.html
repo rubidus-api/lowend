@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>14 그래프와 나무: 점과 화살표로 보는 프로그램 — lowend의 수학</title><link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml"><style>@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-italic.woff2") format("woff2");
+  font-weight:400; font-style:italic; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+</style><link rel="stylesheet" href="/kit/v1/doc.css" onerror="this.onerror=null;this.href='../../assets/kit/v1/doc.css'"><style>math[display="block"] { margin: 1.1em 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+@font-face { font-family: "Doc Math"; src: url("../../fonts/math.woff2") format("woff2"); font-display: swap; }
+math { font-family: "Doc Math", "New Computer Modern Math", "STIX Two Math", "Cambria Math", math, serif; font-size: 1.06em; }
+math mtext { font-family: "Doc Serif", "Noto Serif CJK KR", serif; }
+figure.fig img { background: #fff; width: 100%; max-width: 34rem; display: block; margin: 0 auto; border-radius: 6px; padding: .6em; }
+@media (max-width: 600px) { :is(p, .dev-body):has(> math) { overflow-x: auto; overflow-y: hidden; } }
+mtable.right-align mtd,
+mtable mtd.right-align,
+mtable.left-align mtd.right-align,
+mtable.aligned mtd:nth-child(odd) {
+  justify-items: end;
+  text-align: right;
+}
+mtable.cases mtd,
+mtable.left-align mtd,
+mtable mtd.left-align,
+mtable.aligned mtd:nth-child(even),
+math:is(:not([display])) > mtable.multiline-equation mtd {
+  justify-items: start;
+  text-align: left;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.left-flush {
+  padding-left: 0;
+}
+mtable.cases mtd,
+mtable.aligned mtd,
+mtable mtd.flushed,
+mtable mtd.right-flush {
+  padding-right: 0;
+}
+mtable {
+  math-style: inherit;
+}
+mtd {
+  math-depth: auto-add;
+  math-style: compact;
+  math-shift: compact;
+}
+mtable.multiline-equation mtd {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+  padding: 0;
+}
+math > mtable.multiline-equation mtr:not(:last-child) mtd {
+  padding-bottom: 0.5em;
+}
+mfrac {
+  padding-inline: 0;
+  margin-inline: 0.1em;
+}
+mover[accent="true" i] > :first-child {
+  font-feature-settings: "dtls";
+}
+mover.dotted[accent="true" i] > :first-child {
+  font-feature-settings: "dtls" 0;
+}
+munder > :nth-child(2),
+munderover > :nth-child(2) {
+  math-shift: compact
+}
+munder[accentunder="true" i] > :not(:first-child),
+mover[accent="true" i] > :not(:first-child) {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+}
+</style>
+<script>(function(){try{var L=localStorage,o='lowend-read';if(o&&o!=='doc-read'&&L.getItem(o)!==null&&L.getItem('doc-read')===null){var v=JSON.parse(L.getItem(o)||'{}');delete v.width;L.setItem('doc-read',JSON.stringify(v));L.removeItem(o);}var s=JSON.parse(L.getItem('doc-read')||'{}');var r=document.documentElement;if(s.theme&&s.theme!=='auto')r.setAttribute('data-theme',s.theme);if(s.fg)r.style.setProperty('--fg',s.fg);if(s.bg)r.style.setProperty('--bg',s.bg);if(s.link)r.style.setProperty('--link',s.link);if(s.width==='fit')r.setAttribute('data-measure','fit');if(s.layout==='desktop'||s.layout==='mobile')r.setAttribute('data-layout',s.layout);if(s.layout==='desktop'){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=1100');}}catch(e){}})();</script></head>
+<body>
+<a class="skip" href="#content">본문으로 건너뛰기</a>
+<div class="bar"><button class="menu-btn" id="set-open" type="button" aria-expanded="false" aria-controls="here-panel" aria-label="메뉴" title="메뉴">☰</button><a class="home-btn" href="https://rubidus-api.github.io/" aria-label="전체 사이트" title="전체 사이트"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-6h5v6"/></svg></a><a class="back" href="index.html" aria-label="뒤로" title="뒤로">←</a><span class="place"><strong><a href="index.html">lowend의 수학</a></strong><span class="cur"> › 14장</span></span><span class="bar-nav"><a class="nb prev" href="floatlaws.html">‹ <span class="lbl">이전</span></a><a class="nb toc" href="index.html"><span class="lbl">목차</span></a><a class="nb next" href="order.html"><span class="lbl">다음</span> ›</a></span></div><div id="here-panel" class="here-panel" hidden><div class="here-head"><strong>이 장의 차례</strong></div><div class="here-body"><a class="lv3" href="#graphs"><span class="tf-no">14.1</span>점과 화살표</a><a class="lv3" href="#reach"><span class="tf-no">14.2</span>닿는 것 모두 찾기</a><a class="lv3" href="#scc"><span class="tf-no">14.3</span>서로 닿는 무리</a><a class="lv3" href="#trees"><span class="tf-no">14.4</span>나무</a><a class="lv3" href="#covering"><span class="tf-no">14.5</span>나무 덮기: 명령 고르기</a><a class="lv3" href="#decided"><span class="tf-no">14.6</span>이미 정해진 갈래 잇기</a><a class="lv3" href="#chains"><span class="tf-no">14.7</span>사슬로 늘어놓기</a><a class="lv3" href="#exercises"><span class="tf-no">14.8</span>연습문제</a></div></div>
+<main id="content"><div class="wrap">
+<h2>14 그래프와 나무: 점과 화살표로 보는 프로그램<span style="white-space: pre-wrap">&#x20;</span></h2><div class="dev recap"><p class="dev-label">먼저 알아야 할 것</p><div class="dev-body"><ul><li><strong>관계와 동치 관계</strong>(4장): 반사 · 대칭 · 추이이면 겹치지 않는 무리로 갈린다.</li><li><strong>귀납법과 불변식</strong>(3장).</li></ul></div></div><div class="dev recap"><p class="dev-label">이 장의 물음</p><div class="dev-body">프로그램에 함수가 천 개 있다. 이 가운데 <strong>결코 불리지 않을</strong> 것을 골라 버리고 싶다. 서로를 부르는 함수들이 얽혀 있어도 틀리지 않게 하려면 어떻게 하는가?</div></div><h3 id="graphs">14.1 점과 화살표<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#graphs" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><div class="dev mathbox"><p class="dev-label">정의. 방향 그래프</p><div class="dev-body"><span class="doc-id" id="ix-그래프"></span><strong>점</strong>의 유한집합 <math><mi>𝑉</mi></math>와 <strong>화살표</strong>의 집합 <math><mi>𝐸</mi><mo>⊆</mo><mi>𝑉</mi><mo lspace="0.2222222222222222em" rspace="0.2222222222222222em">×</mo><mi>𝑉</mi></math>의 짝 <math><mi>𝐺</mi><mo>=</mo><mrow><mo stretchy="false">(</mo><mrow><mi>𝑉</mi><mo>,</mo><mi>𝐸</mi></mrow><mo stretchy="false">)</mo></mrow></math>를 방향 그래프라고 한다. <math><mrow><mo stretchy="false">(</mo><mrow><mi>𝑢</mi><mo>,</mo><mi>𝑣</mi></mrow><mo stretchy="false">)</mo></mrow><mo>∈</mo><mi>𝐸</mi></math>를 <math><mi>𝑢</mi><mo stretchy="false">→</mo><mi>𝑣</mi></math>로 적는다. <math><msub><mi>𝑣</mi><mn>0</mn></msub><mo stretchy="false">→</mo><msub><mi>𝑣</mi><mn>1</mn></msub><mo stretchy="false">→</mo><mi>⋯</mi><mo stretchy="false">→</mo><msub><mi>𝑣</mi><mi>𝑘</mi></msub></math>를 길이 <math><mi>𝑘</mi></math>인 <span class="doc-id" id="ix-길"></span><strong>길</strong>이라 하고, <math><mi>𝑘</mi><mo>≥</mo><mn>1</mn></math>이고 <math><msub><mi>𝑣</mi><mn>0</mn></msub><mo>=</mo><msub><mi>𝑣</mi><mi>𝑘</mi></msub></math>이면 <span class="doc-id" id="ix-순환"></span><strong>순환</strong>이라 한다. <math><mi>𝑢</mi></math>에서 <math><mi>𝑣</mi></math>로 가는 길이 있으면(길이 0도 된다) <math><mi>𝑣</mi></math>는 <math><mi>𝑢</mi></math>에서 <strong>닿는다</strong>고 하고 <math><mi>𝑢</mi><mo stretchy="false">⇝</mo><mi>𝑣</mi></math>로 적는다.</div></div><p>4장의 관계와 같은 것을 그림으로 본 셈이다. 컴파일러에는 그래프가 여럿 있다.</p><figure class="tbl"><div class="tblwrap"><table><tr><th>그래프</th><th>점</th><th>화살표 <math><mi>𝑢</mi><mo stretchy="false">→</mo><mi>𝑣</mi></math></th></tr><tr><td>부름 그래프</td><td>함수</td><td><math><mi>𝑢</mi></math>의 몸에 <math><mi>𝑣</mi></math>를 부르는 곳이 있다</td></tr><tr><td>흐름 그래프</td><td>갈림 없이 도는 명령 묶음(<span class="doc-id" id="ix-블록"></span><strong>블록</strong>)</td><td><math><mi>𝑢</mi></math> 다음에 <math><mi>𝑣</mi></math>로 갈 수 있다</td></tr><tr><td>쓰임 그래프</td><td>값</td><td><math><mi>𝑣</mi></math>를 셈하는 데 <math><mi>𝑢</mi></math>가 쓰인다</td></tr><tr><td>영역의 나무</td><td>되풀이와 갈래의 몸</td><td><math><mi>𝑢</mi></math>의 바로 안에 <math><mi>𝑣</mi></math>가 있다</td></tr></table></div><p class="float-caption">표 14.1 — 무엇을 점으로 삼는가</p></figure><div class="dev mathbox"><p class="dev-label">정리. 길은 짧게 줄일 수 있다</p><div class="dev-body">점이 <math><mi>𝑛</mi></math>개인 그래프에서 <math><mi>𝑢</mi><mo stretchy="false">⇝</mo><mi>𝑣</mi></math>이면, 같은 점을 두 번 지나지 않는 길이 있고 그 길이는 <math><mi>𝑛</mi><mo>−</mo><mn>1</mn></math> 이하다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body"><math><mi>𝑢</mi></math>에서 <math><mi>𝑣</mi></math>로 가는 길 가운데 가장 짧은 것을 잡는다. 같은 점 <math><mi>𝑤</mi></math>를 두 번 지난다면 처음 <math><mi>𝑤</mi></math>와 마지막 <math><mi>𝑤</mi></math> 사이를 잘라 내도 길이고 더 짧다. 모순이다. 그러니 지나는 점은 모두 다르고, 비둘기집(4장)에 따라 <math><mi>𝑛</mi></math>개 이하다. 화살표는 그보다 하나 적다.</div></div><h3 id="reach">14.2 닿는 것 모두 찾기<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#reach" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p><math><mi>𝑟</mi></math>에서 닿는 점을 모두 찾는 법은 물감 번지기와 같다. <math><mi>𝑟</mi></math>에 표시를 하고 <strong>할 일</strong>에 넣는다. 할 일에서 하나를 꺼내, 그 점의 화살표가 가리키는 점 가운데 표시가 없는 것에 표시하고 할 일에 넣는다. 할 일이 비면 끝난다.</p><div class="dev mathbox"><p class="dev-label">정리. 표시된 것이 꼭 닿는 것이다</p><div class="dev-body">이 방법은 끝나고, 끝났을 때 표시된 점은 <math><mi>𝑟</mi></math>에서 닿는 점과 정확히 같다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body"><p><strong>끝난다.</strong> 점마다 많아야 한 번 표시되고, 표시될 때만 할 일에 들어간다. 할 일을 꺼내는 횟수는 많아야 <math><mi>𝑛</mi></math>이다.</p><p><strong>표시되었으면 닿는다.</strong> 불변식이다. 처음의 <math><mi>𝑟</mi></math>은 길이 0으로 닿는다. <math><mi>𝑣</mi></math>가 표시되는 것은 표시된 <math><mi>𝑢</mi></math>에서 <math><mi>𝑢</mi><mo stretchy="false">→</mo><mi>𝑣</mi></math>일 때이고, <math><mi>𝑢</mi></math>가 닿으므로 <math><mi>𝑣</mi></math>도 닿는다.</p><p><strong>닿으면 표시된다.</strong> 아니라고 하자. <math><mi>𝑟</mi><mo>=</mo><msub><mi>𝑣</mi><mn>0</mn></msub><mo stretchy="false">→</mo><msub><mi>𝑣</mi><mn>1</mn></msub><mo stretchy="false">→</mo><mi>⋯</mi><mo stretchy="false">→</mo><msub><mi>𝑣</mi><mi>𝑘</mi></msub></math>에서 <math><msub><mi>𝑣</mi><mi>𝑘</mi></msub></math>에 표시가 없다. <math><msub><mi>𝑣</mi><mn>0</mn></msub></math>에는 있으므로, 표시가 없는 <strong>첫</strong> 점 <math><msub><mi>𝑣</mi><mi>𝑖</mi></msub></math>가 있고 <math><msub><mi>𝑣</mi><mrow><mi>𝑖</mi><mo lspace="0em" rspace="0em">−</mo><mn>1</mn></mrow></msub></math>에는 표시가 있다. 표시된 점은 할 일에 들어갔고 끝나기 전에 꺼내졌다. 그때 화살표 <math><msub><mi>𝑣</mi><mrow><mi>𝑖</mi><mo lspace="0em" rspace="0em">−</mo><mn>1</mn></mrow></msub><mo stretchy="false">→</mo><msub><mi>𝑣</mi><mi>𝑖</mi></msub></math>를 보고 <math><msub><mi>𝑣</mi><mi>𝑖</mi></msub></math>에 표시했을 것이다. 모순이다.</p></div></div><div class="dev realcase"><p class="dev-label">lowend에서. 불리지 않는 함수 버리기</p><div class="dev-body"><p>출발점은 바깥에서 부를 수 있는 함수(<code>export</code>)다. 부르는 것뿐 아니라 <strong>주소를 얻는</strong> 것도 화살표로 친다. 주소가 있으면 어디선가 부를 수 있기 때문이다.</p><pre><code>static void reach(const g_mod *g, uint32_t rg, bool *dropped, uint32_t *work, uint32_t *nwork) {
+    for (uint32_t n = g_mod_rgn(g, (g_region){rg})->first; n != G_NONE; n = g_mod_node(g, (g_node){n})->next) {
+        const g_nodeinfo *ni = g_mod_node(g, (g_node){n});
+        if ((ni->op == G_CALL || ni->op == G_TAILCALL || ni->op == G_SYMADDR) &amp;&amp; ni->aux &lt; g->syms.len &amp;&amp; dropped[ni->aux]) {
+            dropped[ni->aux] = false;
+            work[(*nwork)++] = ni->aux;
+        }
+        for (uint32_t k = 0; k &lt; ni->nsub; k++) reach(g, ni->sub_rgn + k, dropped, work, nwork);
+    }
+}</code></pre><p>다음 두 함수는 서로를 부른다.</p><pre><code>func @lost(%x: i64, $s) -> (i64, st) {
+  %r: i64, $1 = call @lost2(%x, $s)
+  return %r, $1
+}</code></pre><pre><code>func @lost2(%x: i64, $s) -> (i64, st) {
+  %r: i64, $1 = call @lost(%x, $s)
+  return %r, $1
+}</code></pre><p>«부르는 곳이 하나도 없는 함수를 버린다»로는 둘을 버리지 못한다. 저마다 상대가 부르고 있다. 출발점에서 <strong>닿는가</strong>를 물으면 둘 다 닿지 않으므로 함께 사라진다. 이 예의 모듈에서 어셈블리로 나오는 함수는 <code>start</code>와 <code>pick</code>뿐이다. <code>helper</code>는 <code>start</code>에 펼쳐지고 나서 닿지 않게 되었다.</p></div></div><div class="dev antipattern"><p class="dev-label">반례. 거꾸로 세면</p><div class="dev-body">«나를 부르는 곳의 수»를 세어 0이 되면 버리는 방법은 순환 앞에서 멈춘다. 쓰임을 세는 것과 닿음을 묻는 것은 순환이 <strong>없을 때만</strong> 같다.</div></div><h3 id="scc">14.3 서로 닿는 무리<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#scc" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><div class="dev mathbox"><p class="dev-label">정리. 서로 닿음은 동치 관계다</p><div class="dev-body">«<math><mi>𝑢</mi><mo stretchy="false">⇝</mo><mi>𝑣</mi></math>이고 <math><mi>𝑣</mi><mo stretchy="false">⇝</mo><mi>𝑢</mi></math>»는 동치 관계다. 그 무리를 <span class="doc-id" id="ix-강한-덩이"></span><strong>강한 덩이</strong>라고 한다. 원소가 둘 이상인 덩이의 점은 모두 순환 위에 있고, 순환 위의 점들은 모두 한 덩이에 있다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body">길이 0의 길로 반사, 말이 좌우로 대칭이라 대칭, 길을 이어 붙여 추이다. 한 덩이의 다른 두 점 <math><mi>𝑢</mi></math>, <math><mi>𝑣</mi></math>는 <math><mi>𝑢</mi><mo stretchy="false">⇝</mo><mi>𝑣</mi><mo stretchy="false">⇝</mo><mi>𝑢</mi></math>를 이어 순환을 만든다. 순환 위의 두 점은 순환을 따라가 서로 닿는다.</div></div><div class="dev realcase"><p class="dev-label">lowend에서. 펼치기가 끝나게 하려면</p><div class="dev-body"><p>작은 함수는 부르는 자리에 몸을 펼친다. 그런데 <math><mi>𝑓</mi></math>가 <math><mi>𝑔</mi></math>를, <math><mi>𝑔</mi></math>가 <math><mi>𝑓</mi></math>를 부르면 펼치기가 끝나지 않는다. lowend는 부름 그래프의 강한 덩이를 찾아, 덩이마다 <strong>가장 큰 함수 하나</strong>를 펼치지 않기로 정한다. 하나를 빼면 그 함수를 지나는 순환이 모두 끊긴다. 남은 순환이 있을 수 있으니 다시 찾고, 덩이가 하나도 없을 때까지 되풀이한다. 바퀴마다 후보가 적어도 하나 줄어드니 함수의 수보다 많이 돌지 않는다. 순환이 없어지면 부름 받는 쪽부터 차례로 펼칠 수 있다(15장).</p><p>같은 그래프가 무엇이 <strong>이로운지</strong>도 말해 준다. 들어오는 화살표가 하나뿐인 함수는 펼치고 나면 버려지므로, 꽤 커도 코드가 늘지 않는다. 덩이 안의 함수는 몸이 거듭 돌므로 되풀이 안처럼 다룬다. 다만 그런 함수의 틀은 스택에 여러 겹 쌓이므로, 스택의 자리를 쓰는 함수는 거기에 넣지 않는다.</p><p><strong>자기 자신에게 펼치기.</strong> 자기를 두 번 부르는 함수의 부름들은 둘씩 갈라지는 나무다. 마디의 절반 넘게가 잎이고, 잎에서 하는 일은 거의 없다. 그래서 나무의 두세 층을 부름 하나로 묶으면 부름의 대부분이 없어진다. 작은 함수라면 lowend는 자기 몸을 자기 안에 한두 겹 펼친다. 이것은 왜 끝나는가? 부름이 둘이나 셋인 함수에만 하고, 하고 나면 넷 이상이 되기 때문이다. 다음에 다시 보아도 조건에 맞지 않는다. 답이 같음은 부름의 <strong>깊이</strong>에 대한 귀납법이다. 안쪽 부름의 답이 같다면, 부름 하나를 그 몸으로 바꾼 것도 같다.</p></div></div><h3 id="trees">14.4 나무<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#trees" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><div class="dev mathbox"><p class="dev-label">정의. 뿌리 있는 나무</p><div class="dev-body">점 하나 <math><mi>𝑟</mi></math>(<span class="doc-id" id="ix-나무"></span><strong>뿌리</strong>)에는 들어오는 화살표가 없고, 다른 모든 점에는 <strong>꼭 하나</strong>(부모에게서) 들어오며, 모든 점이 <math><mi>𝑟</mi></math>에서 닿는 그래프를 나무라고 한다.</div></div><div class="dev mathbox"><p class="dev-label">정리. 나무의 두 성질</p><div class="dev-body">점이 <math><mi>𝑛</mi></math>개인 나무의 화살표는 <math><mi>𝑛</mi><mo>−</mo><mn>1</mn></math>개이고, 뿌리에서 각 점으로 가는 길은 꼭 하나다. 나무에는 순환이 없다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body">화살표를 <strong>받는 점</strong>으로 세면 뿌리는 0, 나머지는 1씩이라 모두 <math><mi>𝑛</mi><mo>−</mo><mn>1</mn></math>개다. 길은 있고(정의), <math><mi>𝑣</mi></math>로 가는 길의 마지막 화살표는 부모에게서 오는 것뿐이므로 거꾸로 거슬러 오르면 길이 하나로 정해진다. 순환이 있다면 뿌리에서 순환으로 처음 들어가는 점은 순환 안과 밖에서 화살표를 둘 받거나, 순환이 뿌리를 지나 뿌리가 화살표를 받는다. 둘 다 정의에 어긋난다.</div></div><p>프로그램의 되풀이와 갈래는 서로 <strong>포개지거나 떨어져</strong> 있을 뿐 엇갈리지 않는다. 그래서 몸들이 나무를 이룬다. 부모가 하나라는 사실이 16장과 17장을 쉽게 만든다.</p><h3 id="covering">14.5 나무 덮기: 명령 고르기<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#covering" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>식 <math><mi>𝑎</mi><mo>+</mo><mtext>읽기</mtext><mrow><mo stretchy="false">(</mo><mrow><mi>𝑝</mi><mo>+</mo><mn>8</mn><mi>𝑖</mi><mo>+</mo><mn>16</mn></mrow><mo stretchy="false">)</mo></mrow></math>은 쓰임 그래프로 그리면 나무다. 기계의 명령은 이 나무의 <strong>조각</strong>을 한 번에 해낸다. x86-64의 주소는 «밑 <math><mo form="prefix">+</mo></math> 색인 <math><mo lspace="0em" rspace="0em">⋅</mo></math> (1, 2, 4, 8) <math><mo form="prefix">+</mo></math> 상수»까지를 품는다. 명령 고르기는 나무를 조각으로 <strong>빈틈없이 덮는</strong> 일이다.</p><div class="dev mathbox"><p class="dev-label">정리. 덮어서 없애도 되는 때</p><div class="dev-body">값 <math><mi>𝑣</mi></math>를 셈하는 명령을 내지 않아도 되는 것은, <math><mi>𝑣</mi></math>를 쓰는 <strong>모든</strong> 곳이 그 셈을 자기 안에 품을 때다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body">모든 쓰임이 품으면 <math><mi>𝑣</mi></math>라는 레지스터를 읽는 명령이 없으니, 그 명령을 빼도 다른 명령의 입력이 달라지지 않는다. 하나라도 품지 못하면 그 명령은 <math><mi>𝑣</mi></math>를 레지스터에서 읽으므로 <math><mi>𝑣</mi></math>를 내야 한다. 그때 다른 쓰임이 품는 것은 틀리지 않지만 같은 셈을 거듭하는 것이다.</div></div><div class="dev realcase"><p class="dev-label">lowend에서. 품는 쓰임을 세기</p><div class="dev-body"><p>lowend는 값마다 «쓰임의 수»와 «품을 수 있는 쓰임의 수»를 세어 같으면 그 명령을 내지 않는다. 앞의 식을 보자.</p><pre><code>func @pick(%p: ptr, %i: i64, %a: i64, $s) -> (i64, st) export {
+  %three: i64 = const 3
+  %k16: i64 = const 16
+  %off: i64 = shl %i, %three
+  %q: ptr = ptradd %p, %off
+  %q2: ptr = ptradd %q, %k16
+  %v: i64, $1 = load %q2, $s align=8
+  %r: i64 = add %a, %v
+  return %r, $1
+}</code></pre><pre><code>.L4_0:
+    leaq (%rdi,%rsi,8), %rax
+    movq 16(%rax), %rax
+    addq %rax, %rdx
+    movq %rdx, %rax
+    ret</code></pre><p><math><mi>𝑝</mi><mo>+</mo><mn>8</mn><mi>𝑖</mi></math>가 <code>leaq</code> 하나로, 상수 16이 읽기의 주소 속으로 들어갔다. 상수 3과 16을 만드는 명령은 없다. 모든 쓰임이 품었기 때문이다. 아직 <code>leaq</code>와 <code>movq</code>는 하나로 합칠 수 <strong>있었다</strong>. <code>16(%rdi,%rsi,8)</code>이면 된다. 지금의 고르기는 그만큼 깊이 보지는 않는다. 옳음은 정리가 지키고, 좋음은 얼마나 넓은 조각을 아는가에 달려 있다.</p></div></div><p>조각의 모양은 기계마다 다르다. aarch64의 읽기는 «밑 <math><mo form="prefix">+</mo></math> 상수»나 «밑 <math><mo form="prefix">+</mo></math> 색인 <math><mo lspace="0em" rspace="0em">⋅</mo></math> (1 또는 읽는 크기)» 가운데 <strong>하나만</strong> 품고, 셋을 한꺼번에 품지는 못한다. 그 대신 <math><mi>𝑎</mi><mi>𝑏</mi><mo>+</mo><mi>𝑐</mi></math>를 한 명령(<code>madd</code>)으로, <math><mi>𝑎</mi><mo>+</mo><msup><mn>2</mn><mi>𝑘</mi></msup><mi>𝑏</mi></math>도 한 명령으로 해낸다. 덮을 나무는 같고 조각의 상자만 바뀐다.</p><div class="dev realcase"><p class="dev-label">lowend에서. 같은 나무를 다른 조각으로</p><div class="dev-body"><p>앞의 함수를 aarch64로 옮기면 이렇다.</p><pre><code>.L4_0:
+    add x0, x0, x1, lsl #3
+    ldr x0, [x0, #16]
+    add x0, x2, x0
+    ret</code></pre><p>정리는 기계를 말하지 않으므로 그대로 쓰인다. 다만 <strong>없애도 되는가</strong>와 <strong>없애면 이로운가</strong>는 다른 물음이다. 쓰는 곳이 둘인 곱셈 <math><mi>𝑎</mi><mi>𝑏</mi></math>를 두 <code>madd</code>가 저마다 품으면 답은 옳지만 곱셈을 두 번 한다. 그래서 lowend는 품어도 새 일이 생기지 않는 것(명령 속의 상수, 읽기의 주소)은 쓰임이 여럿이라도 품고, 곱셈처럼 일이 늘어나는 것은 쓰임이 <strong>하나</strong>일 때만 품는다.</p></div></div><h3 id="decided">14.6 이미 정해진 갈래 잇기<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#decided" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>«<math><mi>𝑎</mi></math>이거나 <math><mi>𝑏</mi></math>이면»은 물음 둘과 갈래 하나로 보인다. 그런데 앞에서 뒤로 옮겨 온 프로그램에서는 흔히 이렇게 적혀 있다. 먼저 «<math><mi>𝑎</mi></math>이면 <math><mi>𝑣</mi><mo>=</mo><mn>1</mn></math>, 아니면 <math><mi>𝑣</mi><mo>=</mo><mi>𝑏</mi></math>», 다음에 «<math><mi>𝑣</mi></math>가 0이 아니면 <math><mi>𝑃</mi></math>, 아니면 <math><mi>𝑄</mi></math>». <math><mi>𝑎</mi></math>가 참인 길은 <math><mi>𝑣</mi></math>를 만들고, 만나고, 다시 <math><mi>𝑣</mi></math>를 묻는다. 답을 이미 아는 물음이다.</p><div class="dev mathbox"><p class="dev-label">정리. 정해진 갈래는 바로 이어도 된다</p><div class="dev-body">첫 갈래의 한 팔이 <math><mi>𝑣</mi></math>에 상수 <math><mi>𝑐</mi></math>를 주고, 둘째 갈래가 <math><mi>𝑣</mi></math>만으로 정해지는 물음 <math><mi>𝑝</mi><mrow><mo stretchy="false">(</mo><mi>𝑣</mi><mo stretchy="false">)</mo></mrow></math>로 갈라진다고 하자. <math><mi>𝑣</mi></math>를 쓰는 곳이 이 물음뿐이고 두 갈래 사이에 다른 일이 없으면, 그 팔의 끝을 <math><mi>𝑝</mi><mrow><mo stretchy="false">(</mo><mi>𝑐</mi><mo stretchy="false">)</mo></mrow></math>가 가리키는 쪽으로 바로 이어도 모든 입력에서 같은 일이 같은 차례로 일어난다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body">그 팔을 지나는 길에서 <math><mi>𝑣</mi><mo>=</mo><mi>𝑐</mi></math>이므로 둘째 갈래는 언제나 <math><mi>𝑝</mi><mrow><mo stretchy="false">(</mo><mi>𝑐</mi><mo stretchy="false">)</mo></mrow></math>의 쪽으로 간다. 고친 그래프에서도 그쪽으로 간다. 다른 팔을 지나는 길은 고치지 않았다. 어느 길에서든 지나는 일의 줄이 같고, 빠진 것은 <math><mi>𝑣</mi></math>를 만들고 묻는 일뿐인데 <math><mi>𝑣</mi></math>를 쓰는 곳은 더 없다.</div></div><p>고친 그래프에서 <math><mi>𝑝</mi><mrow><mo stretchy="false">(</mo><mi>𝑐</mi><mo stretchy="false">)</mo></mrow></math>의 쪽으로는 화살표가 <strong>둘</strong> 들어오고, 다른 쪽으로는 하나만 들어온다. 몸을 베끼지 않으므로 코드가 늘지 않는다. 다만 둘째 갈래 <strong>뒤</strong>에서는 첫 갈래의 값을 더 쓸 수 없다. 두 쪽 가운데 한 쪽은 첫 갈래의 만남을 지나지 않기 때문이다. 16장의 말로는 첫 갈래의 만남이 더는 뒤를 지배하지 않는다.</p><div class="dev realcase"><p class="dev-label">lowend에서. 이거나를 갈래로</p><div class="dev-body"><p>둘 가운데 하나라도 0이면 1을, 아니면 두 수의 곱을 주는 함수다.</p><pre><code>func @either(%a: i64, %b: i64) -> (i64) export {
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %x: i1 = icmp.eq %a, %zero
+  %v: i64 = if %x {
+    yield %one
+  } else {
+    %y: i1 = icmp.eq %b, %zero
+    %w: i64 = zext %y
+    yield %w
+  }
+  %c: i1 = icmp.ne %v, %zero
+  %r: i64 = if %c {
+    yield %one
+  } else {
+    %m: i64 = mul %a, %b
+    yield %m
+  }
+  return %r
+}</code></pre><pre><code>func @either(%0: i64, %1: i64) -> (i64) export {
+  %2: i64 = const 0
+  %3: i64 = const 1
+  %4: i64 = block {
+    %5: i1 = icmp.eq %0, %2
+    if %5 {
+      exit 1, %3
+    } else {
+      %6: i1 = icmp.eq %1, %2
+      if %6 {
+        exit 2, %3
+      } else {
+        yield
+      }
+      yield
+    }
+    %7: i64 = mul %0, %1
+    yield %7
+  }
+  return %4
+}</code></pre><p><math><mi>𝑎</mi></math>가 0인 길도 <math><mi>𝑏</mi></math>가 0인 길도 답 1을 들고 <code>block</code>을 바로 나간다. 참거짓을 수로 만들어 다시 묻는 일이 사라졌다. 이 일은 다른 최적화가 더 할 것이 없을 때 한다. 두 갈래를 가까이 모으는 것이 그들이고, 다 모은 뒤에 보면 찾는 것이 그들의 차례에 달리지 않기 때문이다.</p></div></div><p>정리의 상수 <math><mi>𝑐</mi></math>는 «그 길에서 아는 것»의 한 가지일 뿐이다. 지나온 갈래의 답도 아는 것이다.</p><div class="dev mathbox"><p class="dev-label">정리. 아는 것으로 정해지는 갈래</p><div class="dev-body">어떤 길이 물음 <math><msub><mi>𝑞</mi><mn>1</mn></msub><mo>,</mo><mi>…</mi><mo>,</mo><msub><mi>𝑞</mi><mi>𝑛</mi></msub></math>을 답 <math><msub><mi>𝑎</mi><mn>1</mn></msub><mo>,</mo><mi>…</mi><mo>,</mo><msub><mi>𝑎</mi><mi>𝑛</mi></msub></math>으로 지나왔고, 그 답을 모두 만족하는 입력마다 물음 <math><mi>𝑝</mi></math>의 답이 같다고 하자. <math><mi>𝑝</mi></math>까지 가는 동안 값을 셈하는 일뿐이고 그 값을 뒤에서 쓰지 않으면, 그 길의 끝을 <math><mi>𝑝</mi></math>의 답이 가리키는 쪽으로 바로 이어도 된다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body">그 길을 지나는 실행은 <math><msub><mi>𝑞</mi><mi>𝑖</mi></msub></math>의 답이 <math><msub><mi>𝑎</mi><mi>𝑖</mi></msub></math>인 실행이므로 <math><mi>𝑝</mi></math>의 답은 정해진 하나다. 빠지는 것은 <math><mi>𝑝</mi></math>와 그 앞의 셈인데, 셈은 멈추지도 메모리를 건드리지도 않고 그 값을 묻는 곳도 없다.</div></div><p><math><msub><mi>𝑞</mi><mi>𝑖</mi></msub></math>와 <math><mi>𝑝</mi></math>가 모두 같은 수 <math><mi>𝑥</mi></math>를 상수와 견주는 물음이면, 답 하나하나는 <math><mi>𝑥</mi></math>가 들 수 있는 <strong>구간들</strong>이다. 답을 모두 만족하는 <math><mi>𝑥</mi></math>는 구간들의 교집합이고, 그것이 <math><mi>𝑝</mi></math>의 구간 안에 들면 «그렇다», 만나지 않으면 «아니다»다. 부호 있는 견줌은 원 위에서 반 바퀴 돌린 구간이라 부호 없는 수로 적으면 둘로 갈라질 수 있다. 교집합의 조각이 너무 많아지면 답 하나를 <strong>잊는다</strong>. 잊으면 아는 것이 줄어 집합이 커질 뿐이니 틀린 답은 나오지 않는다.</p><div class="dev realcase"><p class="dev-label">lowend에서. 하나를 골랐으면 나머지는 묻지 않는다</p><div class="dev-body"><math><mi>𝑥</mi><mo>=</mo><mn>0</mn></math>이면 이것을, <math><mi>𝑥</mi><mo>=</mo><mn>1</mn></math>이면 저것을 하는 갈래를 여덟 늘어놓으면, 첫 갈래를 탄 길도 나머지 일곱을 묻는다. <math><mi>𝑥</mi><mo>=</mo><mn>0</mn></math>인 길에서 <math><mi>𝑥</mi><mo>=</mo><mn>1</mn></math>은 거짓이고, 거짓의 쪽에는 할 일이 없다. <code>skip</code>은 그 길을 나머지 물음의 뒤로 바로 잇는다. 갈 곳에 할 일이 있으면 그대로 두고 <code>short</code>에 맡긴다. 모든 길에서 답이 같은 물음은 그 팔로 바뀌고, 아무도 닿지 않게 된 코드는 사라진다.</div></div><div class="dev antipattern"><p class="dev-label">반례. 사이에 일이 있으면</p><div class="dev-body">두 갈래 사이에 <math><mi>𝑎</mi><mi>/</mi><mi>𝑏</mi></math>가 있고, 0으로 나누지 않는다는 것을 첫 갈래가 보였다고 하자. 나눗셈을 첫 갈래의 앞으로 올리면 <math><mi>𝑏</mi><mo>=</mo><mn>0</mn></math>일 때 멈춘다. lowend는 앞으로 올려도 아무 일이 없는 셈만 올리고, 하나라도 그렇지 않으면 잇지 않는다.</div></div><p>물음의 답이 값으로 적혀 나오는 일도 있다. «<math><mi>𝑝</mi></math>이면 1, 아니면 0»을 내주고 바로 그것이 0인지 묻는 모양이다. 내주는 자리에서 <math><mi>𝑝</mi></math>로 갈라 한쪽은 상수 1을, 한쪽은 상수 0을 들고 나가게 하면, 두 길 모두 앞의 정리가 말하는 «상수를 아는 길»이 된다.</p><p><strong>쓰는 길에서만 셈하기.</strong> 거꾸로 셈을 뒤로 미루는 일도 있다. <math><mi>𝑖</mi><mo>+</mo><mn>1</mn></math>을 만들어 두고 나가는 길 몇에서만 쓴다면, 만든 값은 그때까지 자리를 차지하고 다른 길에서는 헛일이다. 상수를 더하는 셈은 멈추지도 메모리를 보지도 않으므로 쓰는 길의 끝으로 옮겨도 답이 같다. 되풀이 <strong>안으로는</strong> 옮기지 않는다. 한 번 할 셈이 바퀴마다 하는 셈이 된다. lowend의 <code>late</code>가 맨 끝에 이 일을 한다.</p><h3 id="chains">14.7 사슬로 늘어놓기<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#chains" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>흐름 그래프의 블록은 결국 <strong>한 줄</strong>로 놓인다. <math><mi>𝑢</mi></math> 바로 뒤에 <math><mi>𝑣</mi></math>를 놓으면 <math><mi>𝑢</mi><mo stretchy="false">→</mo><mi>𝑣</mi></math>의 건너뛰기 명령이 필요 없다. 자주 가는 화살표일수록 이득이 크다. 줄에서는 블록마다 바로 뒤가 하나, 바로 앞이 하나다. 그래서 고르는 화살표는 «나가는 것 하나, 들어오는 것 하나, 순환 없음», 곧 <strong>사슬들</strong>이어야 한다.</p><p>lowend는 무거운 화살표부터 보며, 넣어도 사슬이면 넣는다. 순환이 생기는지는 «두 끝이 이미 같은 사슬인가»로 안다. 같은 사슬에 있는지는 24장의 합치기-찾기로 묻는다.</p><p>무게는 짐작이다. 돌려 보지 않고 글만 보고 정한다. 되풀이 안은 바깥보다 열 배 자주 지난다고 치고, 갈림길에서는 셋을 본다. 되풀이를 떠나는 쪽은 드물다. 할 일 없이 함수를 끝내는 쪽도 드물다. 그런 팔은 대개 «틀린 입력이면 0을 내고 끝»이기 때문이다. 두 값이 <strong>같을</strong> 때도 드물다. 수많은 값 가운데 하나이기 때문이다. 짐작이 틀려도 느려질 뿐 답은 같다. 이 가운데 뒤의 둘을 넣기 전에는, JSON을 읽는 글에서 흔한 길이 «0을 내고 끝»을 매번 뛰어넘느라 gcc의 글보다 두 배 자주 뛰었다.</p><div class="dev mathbox"><p class="dev-label">정리. 욕심쟁이의 보장</p><div class="dev-body">무거운 것부터 고른 사슬들의 무게의 합은 가장 좋은 답의 3분의 1 이상이다.</div></div><div class="dev mathbox"><p class="dev-label">유도</p><div class="dev-body"><p>가장 좋은 답의 화살표 <math><mi>𝑒</mi><mo>=</mo><mrow><mo stretchy="false">(</mo><mrow><mi>𝑢</mi><mo stretchy="false">→</mo><mi>𝑣</mi></mrow><mo stretchy="false">)</mo></mrow></math>가 우리 답에 없다면, 볼 때 막은 것이 있다. <math><mi>𝑢</mi></math>에서 나가는 화살표, <math><mi>𝑣</mi></math>로 들어오는 화살표, 또는 <math><mi>𝑒</mi></math>와 함께 순환을 만드는 사슬이다. 모두 <math><mi>𝑒</mi></math>보다 먼저 골랐으니 <math><mi>𝑒</mi></math> 이상으로 무겁다. <math><mi>𝑒</mi></math>를 막은 화살표 하나에 <math><mi>𝑒</mi></math>를 <strong>떠맡긴다</strong>. 마지막 경우에는 그 사슬에서 <math><mi>𝑒</mi></math>의 끝점 <math><mi>𝑣</mi></math>로부터 나가는 화살표에 맡긴다. (우리 답에 있는 <math><mi>𝑒</mi></math>는 자기에게 맡긴다.)</p><p>우리 답의 화살표 <math><mi>𝑓</mi><mo>=</mo><mrow><mo stretchy="false">(</mo><mrow><mi>𝑎</mi><mo stretchy="false">→</mo><mi>𝑏</mi></mrow><mo stretchy="false">)</mo></mrow></math>가 떠맡는 것은 <math><mi>𝑎</mi></math>에서 나가는 것 하나, <math><mi>𝑏</mi></math>로 들어오는 것 하나, <math><mi>𝑎</mi></math>로 들어오는 것 하나를 넘지 않는다. 가장 좋은 답도 사슬이라 그런 화살표가 종류마다 많아야 하나이기 때문이다. 셋의 무게가 저마다 <math><mi>𝑓</mi></math> 이하이므로 가장 좋은 답의 합은 우리 합의 세 배 이하다.</p></div></div><div class="dev misconception"><p class="dev-label">흔한 오해. <strong>그래프 알고리즘은 큰 자료에서나 필요하다</strong></p><div class="dev-body">함수 하나에도 값이 수천 개 있다. 점마다 모든 점을 다시 보는 방법은 <math><msup><mi>𝑛</mi><mn>2</mn></msup></math>이라, 만 개짜리 함수에서 1억 번이 된다. 위의 «닿는 것 찾기»는 화살표를 한 번씩만 본다.</div></div><div class="dev recap"><p class="dev-label">정리하면</p><div class="dev-body"><ul><li>프로그램에는 부름, 흐름, 쓰임, 영역의 그래프가 있다.</li><li>닿는 점은 표시를 번지게 해서 모두, 그것만 찾는다. 순환이 있어도 된다.</li><li>서로 닿음은 동치 관계이고, 그 덩이가 순환을 가려낸다.</li><li>나무는 부모가 하나다. 뿌리에서 가는 길도 하나다.</li><li>앞 갈래가 이미 답한 물음은 묻지 않고 바로 잇는다.</li><li>명령 고르기는 덮기, 블록 놓기는 사슬 고르기다.</li></ul></div></div><h3 id="exercises">14.8 연습문제<span style="white-space: pre-wrap">&#x20;</span><a class="plink" href="#exercises" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><div class="dev qa"><p class="dev-label">문제 14-1</p><div class="dev-body">점 1, 2, 3, 4, 5와 화살표 <math><mn>1</mn><mo stretchy="false">→</mo><mn>2</mn></math>, <math><mn>2</mn><mo stretchy="false">→</mo><mn>3</mn></math>, <math><mn>3</mn><mo stretchy="false">→</mo><mn>2</mn></math>, <math><mn>4</mn><mo stretchy="false">→</mo><mn>5</mn></math>, <math><mn>5</mn><mo stretchy="false">→</mo><mn>4</mn></math>, <math><mn>5</mn><mo stretchy="false">→</mo><mn>1</mn></math>에서, 1에서 닿는 점과 강한 덩이들을 구하라.</div></div><div class="dev qa"><p class="dev-label">문제 14-2</p><div class="dev-body">모든 점에서 나가는 화살표가 하나 이상인 유한 그래프에는 순환이 있음을 보여라.</div></div><div class="dev qa"><p class="dev-label">문제 14-3</p><div class="dev-body">뿌리에서 <math><mi>𝑣</mi></math>까지의 길의 길이를 <strong>깊이</strong>라 한다. 부모를 따라 올라가는 일이 깊이만큼의 걸음에 끝남을 보여라.</div></div><div class="dev qa"><p class="dev-label">문제 14-4</p><div class="dev-body">점이 넷이고 화살표의 무게가 <math><mn>1</mn><mo stretchy="false">→</mo><mn>2</mn></math>: 10, <math><mn>3</mn><mo stretchy="false">→</mo><mn>2</mn></math>: 9, <math><mn>1</mn><mo stretchy="false">→</mo><mn>4</mn></math>: 9인 그래프에서 무거운 것부터 고른 사슬의 합과 가장 좋은 합을 구하라.</div></div><div class="dev qa"><p class="dev-label">문제 14-5</p><div class="dev-body">어떤 값을 두 곳에서 쓰는데 한 곳만 품을 수 있다. 품는 것이 이득일 수도 손해일 수도 있음을 예로 설명하라.</div></div>
+<div class="nav"><a href="floatlaws.html">← 이전</a><span class="sp"></span><a href="index.html">목차로</a><span class="sp"></span><a href="order.html">다음 →</a></div>
+</div></main>
+<script type="application/json" id="doc-data">{"lang": "ko", "other": "../..//book/", "ver": "v0.1.0", "toc_full": "toc.html", "pdf": "../../../lowend-math-ko.pdf", "repo": "https://github.com/rubidus-api/lowend", "home": "https://rubidus-api.github.io/", "repos": "https://github.com/rubidus-api", "t_repo": "lowend의 GitHub 저장소", "t_home": "rubidus-api.github.io - 공개된 모든 프로젝트", "t_repos": "github.com/rubidus-api - 모든 저장소", "links": [], "colors": true, "search_none": "찾은 것이 없다"}</script><script src="/kit/v1/doc.js" onerror="var s=document.createElement('script');s.src='../../assets/kit/v1/doc.js';document.body.appendChild(s)"></script></body></html>
